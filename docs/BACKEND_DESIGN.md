@@ -2,7 +2,7 @@
 
 > **Stack:** Node.js, Express.js (JavaScript ES Modules), MongoDB Atlas, Mongoose
 > **Architecture Style:** Modular, layered Express REST API (JavaScript-only MERN stack)
-> **Scope Status:** Database foundation, models, lifecycle, readiness checks, and centralised error handling implemented in **Milestone 2 (M2)**. Authentication & Security implemented in **Milestone 3 (M3)**. Incident/User/Dashboard APIs (**M4**) remain specified below as frozen backend contracts.
+> **Scope Status:** Database foundation, models, lifecycle, readiness checks, and centralised error handling implemented in **Milestone 2 (M2)**. Authentication & Security implemented in **Milestone 3 (M3)**. Incident Management, Assignees, and Dashboard APIs implemented in **Milestone 4 (M4)**.
 
 ---
 
@@ -94,16 +94,16 @@ IncidentDesk operates as a single shared workspace for all registered users. The
 - **One-to-many (`User` -> `Incident` via `createdBy`):** Every incident references exactly one reporting user; one user may create many incidents.
 - **One-to-many (`User` -> `Incident` via `assignedTo`):** An incident may optionally reference one assigned developer; one developer may be assigned many incidents.
 
-### 4.1 Future Data Integrity & Business Rules (M3/M4)
+### 4.1 Data Integrity & Business Rules (Enforced in M3/M4 Services)
 
-Because MongoDB ObjectId references do not enforce foreign-key constraints at the database level, the following integrity rules must be enforced in the service and middleware layers during Milestones 3 and 4 (not implemented in M2):
+Because MongoDB ObjectId references do not enforce foreign-key constraints at the database level, the following integrity rules are enforced in the service and middleware layers:
 
-1. **`createdBy` integrity:** `createdBy` must identify an existing authenticated user derived from the verified JWT session (`req.user`), never blindly trusted from an unvalidated request body.
-2. **`assignedTo` integrity:** When `assignedTo` is provided on incident creation or update, the service layer must verify that the referenced user exists in the `users` collection before persisting.
-3. **Update authorisation:** Only authorised authenticated users may perform permitted incident updates, enforced consistently by authentication middleware and incident service rules.
-4. **`resolvedAt` lifecycle consistency:** `resolvedAt` must correspond to the `Resolved` status (populated automatically when transitioning to `Resolved` and cleared if reopened to `Open` or `Investigating`).
-5. **`closedAt` lifecycle consistency:** `closedAt` must correspond to the `Closed` status (populated automatically when transitioning to `Closed` and kept consistent with lifecycle transitions).
-6. **User deletion policy:** Because `incidents.createdBy` and `incidents.assignedTo` reference `users._id`, an explicit user deletion policy (such as disallowing hard deletion of referenced users, soft deactivation, or reassignment/anonymization) must be decided before implementing any user-deletion capability.
+1. **`createdBy` integrity (Implemented M3–M4):** `createdBy` is derived exclusively from the verified JWT session (`req.user.id`); client-supplied `createdBy` is rejected by validators and ignored by `incidentService.js`.
+2. **`assignedTo` integrity (Implemented M4):** When `assignedTo` is provided on incident creation or update, `incidentService.js` verifies via `User.exists({ _id })` that the referenced user exists in `users` before persisting.
+3. **Update & delete authorisation (Implemented M4):** Only the creator may edit incident details (while `Open` or `Investigating`) or delete an incident (only while `Open`). Only the creator or currently assigned developer may update incident status.
+4. **`resolvedAt` lifecycle consistency (Implemented M4):** `resolvedAt` is set exclusively by the server when transitioning `Investigating -> Resolved` with non-empty `resolutionNotes`, and preserved when transitioning `Resolved -> Closed`.
+5. **`closedAt` lifecycle consistency (Implemented M4):** `closedAt` is set exclusively by the server when transitioning `Resolved -> Closed`; reopening `Closed` incidents is disallowed in the MVP.
+6. **User deletion policy (Deferred — no user-deletion endpoint in MVP):** Because `incidents.createdBy` and `incidents.assignedTo` reference `users._id`, an explicit user deletion policy must be decided before introducing any user-deletion feature.
 
 ---
 
@@ -146,9 +146,9 @@ Milestone 3 implements stateless `HS256` JWT authentication against the existing
 
 ---
 
-## 7. Incident, User & Dashboard API Design (Planned for M4)
+## 7. Incident, User & Dashboard API Design (Implemented in M4)
 
-All endpoints below will require valid JWT authentication once M3 is complete.
+All endpoints below require valid JWT authentication (`authenticate` middleware). See [`docs/M4_INCIDENT_MANAGEMENT.md`](M4_INCIDENT_MANAGEMENT.md) for complete contracts and examples.
 
 ### Health APIs (Implemented in M1–M2)
 
@@ -157,22 +157,23 @@ All endpoints below will require valid JWT authentication once M3 is complete.
 | `GET`  | `/api/health`       | Server liveness check (`200 OK`)                               |
 | `GET`  | `/api/health/ready` | MongoDB readiness check (`200 OK` connected / `503` not ready) |
 
-### Incident APIs (M4)
+### Incident APIs (Implemented in M4)
 
-| Method   | Endpoint             | Purpose                                                                                                                                                                                    |
-| -------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST`   | `/api/incidents`     | Create a new incident (`createdBy` populated from `req.user`)                                                                                                                              |
-| `GET`    | `/api/incidents`     | List incidents with search (`title`, `description`, `affectedService`), filters (`status`, `severity`, `environment`, `assignedTo`, date range), pagination (`page`, `limit`), and sorting |
-| `GET`    | `/api/incidents/:id` | Retrieve single incident details with populated `createdBy` and `assignedTo`                                                                                                               |
-| `PATCH`  | `/api/incidents/:id` | Update details, assignment, severity, lifecycle status, resolution notes, and manage `resolvedAt`/`closedAt` timestamps                                                                    |
-| `DELETE` | `/api/incidents/:id` | Delete an incident by validated ObjectId                                                                                                                                                   |
+| Method   | Endpoint                    | Purpose                                                                                                                                                                                                                           |
+| -------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST`   | `/api/incidents`            | Create a new incident (`createdBy` derived from `req.user.id`, initial status `Open`)                                                                                                                                             |
+| `GET`    | `/api/incidents`            | List incidents with safe regex-escaped search (`title`, `description`, `affectedService`), filters (`status`, `severity`, `environment`, `assignedTo`, `createdBy`), pagination (`page`, `limit <= 100`), and `createdAt` sorting |
+| `GET`    | `/api/incidents/:id`        | Retrieve single incident details with safely populated `createdBy` and `assignedTo` (`name`, `email`)                                                                                                                             |
+| `PATCH`  | `/api/incidents/:id`        | Update incident details and assignment (creator only; blocked once `Resolved` or `Closed`; rejects protected/unexpected fields)                                                                                                   |
+| `PATCH`  | `/api/incidents/:id/status` | Transition status (`Open -> Investigating -> Resolved -> Closed`) and record `resolutionNotes` (creator or assignee only; server-managed `resolvedAt` and `closedAt`)                                                             |
+| `DELETE` | `/api/incidents/:id`        | Delete an `Open` incident (creator only)                                                                                                                                                                                          |
 
-### User & Dashboard APIs (M4)
+### User & Dashboard APIs (Implemented in M4)
 
-| Method | Endpoint                 | Purpose                                                                                                                                |
-| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/api/users/assignees`   | Retrieve registered users (`_id`, `name`, `email`) for incident assignment                                                             |
-| `GET`  | `/api/dashboard/summary` | Compute live counts (`total`, `open`, `investigating`, `critical`, `resolved`, `closed`) directly from MongoDB records via aggregation |
+| Method | Endpoint                 | Purpose                                                                                                                                                                                            |
+| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/users/assignees`   | Retrieve up to 100 registered users (`id`, `name`, `email`) sorted alphabetically by `name` for incident assignment                                                                                |
+| `GET`  | `/api/dashboard/summary` | Compute live workspace counts (`totalIncidents`, `openIncidents`, `investigatingIncidents`, `criticalIncidents`, `resolvedIncidents`, `closedIncidents`) via a single MongoDB `$group` aggregation |
 
 ---
 
@@ -219,7 +220,7 @@ JSON Response (or 404 / Centralised Error Handler)
   - `AppError` validates HTTP status codes as integers in `400`–`599` and marks only `4xx` errors as operational client errors (`isOperational = statusCode < 500`).
   - Maps Mongoose `ValidationError` (`400`), MongoDB duplicate key `11000` (`409`), Mongoose `CastError` (`400`), malformed JSON syntax errors (`400`), and database connection errors (`503`) to consistent JSON responses.
   - In `production`, all `5xx` errors (including any `5xx` `AppError`) return a generic `'Internal Server Error'` message, non-operational `4xx` errors return a generic client error message, and sensitive `details` and stack traces are never exposed. Detailed diagnostics remain available in `development`.
-- **Upcoming Controls (M4):** Incident payload/ObjectId validation (`express-validator`) and incident service-layer integrity/authorisation rules.
+- **Incident API Security & Authorization (Implemented in M4):** Every `/api/incidents`, `/api/users`, and `/api/dashboard` route requires valid JWT authentication. Service-layer authorization enforces creator-only edits/deletions and creator-or-assignee status transitions. Strict allowlist guards block mass assignment and client timestamp manipulation; search queries are length-capped (`100` chars) and regex-escaped; populated user fields never include `passwordHash`.
 
 ---
 
