@@ -1,20 +1,20 @@
 # CodeZero Usage Log
 
 > **Project:** IncidentDesk – Cloud Incident Management System
-> **Last Updated:** Milestone 3 (M3)
+> **Last Updated:** Milestone 6 (M6) – Post-CodeZero Activity 5 Remediation
 > **Rule:** Only genuine, independently verified CodeZero interactions are recorded in this log. Activities not yet performed remain marked **PENDING**.
 
 ---
 
 ## Activity Status Overview
 
-| #   | Activity                   | Mode                                        | Status        |
-| --- | -------------------------- | ------------------------------------------- | ------------- |
-| 1   | Architecture Understanding | Read-only repository analysis (`Ask First`) | **COMPLETED** |
-| 2   | Backend Development        | Read-only analysis (`Ask First`)            | **COMPLETED** |
-| 3   | Database Integration       | Read-only analysis (`Ask First`)            | **COMPLETED** |
-| 4   | Debugging                  | —                                           | **PENDING**   |
-| 5   | Testing                    | —                                           | **PENDING**   |
+| #   | Activity                   | Mode                                              | Status        |
+| --- | -------------------------- | ------------------------------------------------- | ------------- |
+| 1   | Architecture Understanding | Read-only repository analysis (`Ask First`)       | **COMPLETED** |
+| 2   | Backend Development        | Read-only analysis (`Ask First`)                  | **COMPLETED** |
+| 3   | Database Integration       | Read-only analysis (`Ask First`)                  | **COMPLETED** |
+| 4   | Debugging                  | —                                                 | **PENDING**   |
+| 5   | Testing                    | Read-only testing & security review (`Ask First`) | **COMPLETED** |
 
 ---
 
@@ -234,67 +234,6 @@ All CodeZero Activity 2 findings were cross-checked directly against the actual 
 
 CodeZero completed a thorough read-only authentication review without modifying repository files or Atlas data, confirming no authentication bypass while surfacing concrete login-validation, test-coverage, and index-verification improvements that were independently resolved prior to M3 release.
 
-### Objective
-
-Perform a read-only security and architecture review of the Milestone 3 backend authentication implementation across service architecture, registration, login, bcrypt hashing, JWT generation and verification, authentication middleware, rate limiting, API contracts, testing coverage, and M4 readiness.
-
-### Actual CodeZero Prompt
-
-Read-only Backend Development (Authentication Review) prompt submitted via the CodeZero VS Code Extension (`Ask First` mode) covering:
-
-1. Authentication service architecture and separation of responsibilities
-2. Registration flow and duplicate-email handling
-3. Login flow and generic credential errors
-4. `bcryptjs` password hashing configuration and input limits
-5. JWT generation (`HS256`, expiry, issuer, audience, claims) and verification
-6. Authentication middleware (`authenticate.js`) and route protection (`GET /api/auth/me`)
-7. Rate limiting (`express-rate-limit` and `MemoryStore`)
-8. API request/response contracts
-9. Security concerns, testing gaps, and M4 readiness
-
-_(Verbatim prompt transcript retained in the local CodeZero session log.)_
-
-### CodeZero Response Summary
-
-CodeZero inspected the M3 authentication source files in read-only mode and confirmed **no substantiated authentication bypass**, reporting findings across eleven areas:
-
-1. **Authentication Architecture:** Confirmed clean separation of responsibilities across routes, validators, middleware, controllers, services, and token utilities.
-2. **Registration Review:** Noted that returning HTTP `409` for an existing email vs. `201` for a new account introduces a low-severity email enumeration signal (acceptable trade-off for MVP UX when documented and rate-limited).
-3. **Login Review:** Confirmed generic HTTP `401` credential errors (`"Invalid email or password"`) prevent account enumeration during login, but identified that login lacked the 72 UTF-8 byte password limit enforced during registration.
-4. **bcrypt Review:** Confirmed `bcryptjs` with 12 salt rounds is properly applied and noted consistent 72-byte validation is needed on login as well as registration.
-5. **JWT Review:** Confirmed `HS256`, expiry, issuer, audience, and minimal `sub` claims are enforced in `generateToken.js` and `authenticate.js`, and noted that stateless access tokens cannot be revoked prior to expiry (acceptable for 1-hour MVP expiry).
-6. **Middleware Review:** Confirmed `authenticate.js` validates `Bearer` format, JWT claims, canonical ObjectId `sub`, and live MongoDB user existence.
-7. **Rate-Limiting Review:** Confirmed separate limits for registration (`10/hr/IP`) and login (`10/15m/IP`), noting `MemoryStore` is process-local (resets on restart, not shared across instances) and `trust proxy` must be reviewed during M8 deployment.
-8. **API Contract Review:** Confirmed consistent JSON response structures and zero `passwordHash` leakage.
-9. **Security & Database Index Findings:** Highlighted that declaring `unique: true` in Mongoose is an index declaration rather than a validator and recommended verifying that MongoDB actually has the unique `email` index in Atlas.
-10. **Testing Gaps:** Identified missing direct negative JWT tests (wrong issuer, wrong audience, wrong signing algorithm) and a missing database outage test for `GET /api/auth/me` confirming HTTP `503` rather than `401`.
-11. **M4 Readiness Findings:** Confirmed authentication middleware (`req.user`) is ready for M4 protected incident APIs while resource-level ownership/authorisation remains cleanly deferred to M4.
-
-### Changes Implemented
-
-None by CodeZero. Activity 2 was strictly a read-only review; CodeZero did not modify any application files or MongoDB Atlas data.
-
-Based on independent verification of CodeZero's findings, Antigravity independently implemented the M3 security hardening pass:
-
-- Unified password validation in `server/src/validators/authValidators.js` so both registration and login enforce minimum 8 characters and maximum 72 UTF-8 bytes (handling multibyte characters safely without echoing passwords).
-- Added isolated tests in `server/tests/auth.test.js` for exact 72-byte / >72-byte ASCII and multibyte passwords, negative JWT checks (wrong issuer, wrong audience, wrong algorithms `HS512`/`none`, invalid/missing subjects), and MongoDB outage during `GET /api/auth/me` verifying HTTP `503` without leaking DB internals.
-- Performed a strict read-only Atlas index inspection (`autoIndex: false`, zero mutations) confirming `incidentdesk_db.users` already has `{ key: { email: 1 }, name: "email_1", unique: true }`.
-- Documented the accepted MVP trade-offs (registration `409` enumeration note, 1-hour non-revocable stateless tokens, process-local `MemoryStore`, and M8 `trust proxy` guidance) across `docs/M3_AUTHENTICATION.md`, `docs/BACKEND_DESIGN.md`, and `README.md`.
-
-### Independent Verification
-
-All CodeZero Activity 2 findings were cross-checked directly against the actual source files and Atlas metadata:
-
-- **Login Password Limit Gap Confirmed & Fixed:** Verified `loginValidators` in `server/src/validators/authValidators.js` originally checked only `exists` + `isString` while `registerValidators` enforced 8 chars / 72 UTF-8 bytes. Unified both via shared `createPasswordValidator()`.
-- **Missing JWT & DB Outage Tests Confirmed & Fixed:** Verified `authenticate.js` already enforced `HS256`, `iss`, `aud`, `exp`, and `sub` and forwarded DB errors to `errorHandler.js` (`503`), and added direct negative tests in `server/tests/auth.test.js`.
-- **Atlas Unique Email Index Verified (Read-Only):** Connected to `incidentdesk_db` with `autoIndex: false` and no Mongoose models registered; confirmed `db.collection('users').indexes()` contains `{ v: 2, key: { email: 1 }, name: "email_1", unique: true }`.
-- **Accepted MVP Trade-offs Confirmed:** Confirmed `409` registration feedback, 1-hour stateless JWTs, and single-instance `MemoryStore` are intentional MVP choices documented for future hardening/M8 deployment.
-- **Read-only Compliance Confirmed:** Verified CodeZero modified zero repository files and zero MongoDB Atlas records.
-
-### Final Outcome
-
-CodeZero completed a thorough read-only authentication review without modifying repository files or Atlas data, confirming no authentication bypass while surfacing concrete login-validation, test-coverage, and index-verification improvements that were independently resolved prior to M3 release.
-
 ---
 
 ## 3. Database Integration
@@ -393,10 +332,60 @@ CodeZero successfully completed a read-only database integration review of M2 wi
 
 ## 5. Testing
 
-- **Status:** PENDING
-- **Objective:**
-- **Actual CodeZero prompt:**
-- **CodeZero response:**
-- **Changes implemented:**
-- **Independent verification:**
-- **Final outcome:**
+- **Status:** COMPLETED
+- **Tool:** CodeZero VS Code Extension
+- **AI Provider:** GitHub Copilot
+- **Agent:** Code-Zero
+- **Activity Type / Mode:** Read-only independent testing and security review (`Ask First`)
+
+### Objective
+
+Perform an independent read-only testing, concurrency, and security review of the unreleased Milestone 5 and Milestone 6 changes (React integration, profile update API, password recovery, incident workflows, and demo workspace seeding) prior to releasing M5 and M6.
+
+### Actual CodeZero Prompt
+
+Read-only Independent Testing & Security Review prompt submitted via the CodeZero VS Code Extension (`Ask First` mode) instructing CodeZero to inspect the unreleased M5/M6 codebase, execute verification checks without modifying files or Atlas data, and identify security, concurrency, responsiveness, or test coverage gaps.
+
+### Files Inspected & Checks Executed by CodeZero
+
+- **Files inspected:** `server/src/services/authService.js`, `server/src/services/incidentService.js`, `server/scripts/seedDemoWorkspace.js`, `server/src/routes/authRoutes.js`, `server/src/validators/authValidators.js`, `client/src/layouts/Header.jsx`, `client/src/styles/layout.css`, and client/server test suites.
+- **Checks independently executed by CodeZero:**
+  - `ESLint` — passed.
+  - `Prettier` — passed.
+  - Frontend tests (`client/`) — 24 passed.
+  - Isolated Mongoose model tests (`server/tests/models.test.js`) — 11 passed.
+- **Scope not executed by CodeZero:** Full authentication, password recovery, incident, and seed backend test suites; live MongoDB Atlas record inspection; and live browser/mobile QA.
+
+### CodeZero Response Summary (Actual Findings)
+
+1. **Previously exposed demo passwords (High):** Flagged that exposed demo passwords could remain usable because ordinary seed runs skip existing accounts without rotating password hashes.
+2. **Concurrent password-reset race (Medium):** Identified a read-then-save window in `resetPassword` (`server/src/services/authService.js`) where two simultaneous requests could potentially consume the same token.
+3. **Concurrent incident update/status/delete races & close timestamp invariant (Medium):** Identified TOCTOU windows in `updateIncidentDetails`, `updateIncidentStatus`, and `deleteIncident` (`server/src/services/incidentService.js`) and noted `closedAt > resolvedAt` was not strictly enforced on same-millisecond edge cases.
+4. **Seed script production guard (Low):** Noted `seedDemoWorkspace.js` validated `ALLOW_DEMO_SEED=true` and `incidentdesk_db`, but did not explicitly reject `NODE_ENV=production` or verify exact developer names/emails in the credentials file.
+5. **Responsive mobile profile name truncation (Low):** Observed `.id-profile-trigger-name` truncated long names below `640px`.
+6. **Forgot-password response timing side channel (Low):** Noted awaiting mail delivery only when an account exists could create measurable response-time variance.
+7. **Registration `409` disclosure & `MemoryStore` rate limiting (Low):** Reiterated accepted MVP trade-offs previously documented in M3.
+8. **Prompt Roster Note:** CodeZero flagged a mismatch against an outdated alternative roster supplied in the review prompt; the user confirmed the existing 8 developers (`Atharv Jadhav`, `Rohan Patil`, `Aditya Sharma`, `Rahul Deshmukh`, `Sneha Kulkarni`, `Priya Joshi`, `Omkar Shinde`, `Neha Pawar`) are the intended demonstration cohort and must be preserved.
+
+### Changes Implemented
+
+None by CodeZero. Activity 5 was strictly read-only; CodeZero modified zero files and zero MongoDB Atlas records.
+
+Antigravity independently implemented and verified all remediation fixes:
+
+- Created `server/scripts/rotateDemoPasswords.js` (`ALLOW_DEMO_PASSWORD_ROTATION=true`, `NODE_ENV !== 'production'`, `incidentdesk_db`), rotated all 8 intended demo accounts to new unique `crypto.randomBytes(24)` passwords hashed with 12-round `bcryptjs`, incremented `tokenVersion` on all 8, wrote updated credentials solely to gitignored ACL-restricted `server/.demo-credentials.txt`, and preserved the 2 original accounts and 34 incidents untouched.
+- Refactored `resetPassword` in `server/src/services/authService.js` to single-document atomic `User.findOneAndUpdate` token consumption with `$inc: { tokenVersion: 1 }`, and added response-time equalization (`FORGOT_PASSWORD_MIN_RESPONSE_MS` + jitter) to `requestPasswordReset` while documenting the residual SMTP tail-latency limitation.
+- Refactored `updateIncidentDetails`, `updateIncidentStatus`, and `deleteIncident` in `server/src/services/incidentService.js` to atomic conditional `Incident.findOneAndUpdate` / `Incident.deleteOne` queries and enforced strict `closedAt > resolvedAt` via `computeStrictClosedAt()`.
+- Added explicit `NODE_ENV=production` rejection and strict 8-developer roster/ASCII validation (`validateDeveloperRoster`) to `server/scripts/seedDemoWorkspace.js`.
+- Updated `client/src/layouts/Header.jsx` and `client/src/styles/layout.css` so long full names display cleanly below `640px` without ellipsis truncation or overflow.
+- Added isolated automated tests covering concurrent password reset, concurrent incident status/delete/metadata races, same-millisecond `closedAt > resolvedAt`, production seed & rotation guards, roster validation, password rotation, and long profile names.
+
+### Independent Verification
+
+- Executed the full test suite (`npm.cmd test`), ESLint (`npm.cmd run lint`), Prettier (`npm.cmd run format:check`), and Vite production build (`npm.cmd run build`) across both workspaces.
+- Independently verified live MongoDB Atlas (`incidentdesk_db`) after password rotation: 10 users (2 untouched originals + 8 rotated accounts with `tokenVersion >= 1` and 12-round bcrypt hashes), 34 incidents with zero orphaned references, all 8 old passwords & stale `tokenVersion: 0` JWTs rejected (`401`), and all 8 new passwords & fresh JWTs accepted (`200`), with zero password values printed.
+- Confirmed CodeZero modified zero files and Activity 4 (`Debugging`) remains accurately marked `PENDING`.
+
+### Final Outcome
+
+CodeZero Activity 5 provided a thorough, read-only independent testing and security review that surfaced genuine password-rotation, concurrency, timestamp, seed-guard, and responsive UI issues, all of which were independently remediated and verified prior to releasing M5 and M6.

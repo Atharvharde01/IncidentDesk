@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 
-# Environment variables
+# Environment variables & private local credentials
 .env
 .env.local
 .env.*.local
@@ -11,6 +11,7 @@ client/.env.*.local
 server/.env
 server/.env.local
 server/.env.*.local
+server/.demo-credentials.txt
 !.env.example
 !client/.env.example
 !server/.env.example

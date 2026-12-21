@@ -423,12 +423,90 @@ describe('Incident Management APIs (/api/incidents)', () => {
   });
 
   describe('PATCH /api/incidents/:id (Update Details & Assignment)', () => {
+    const setupAtomicIncidentStore = (initialDocs) => {
+      const store = new Map(initialDocs.map((doc) => [String(doc._id), { ...doc }]));
+
+      const matchesIncidentFilter = (doc, filter) => {
+        if (filter._id && String(doc._id) !== String(filter._id)) return false;
+        if (
+          filter.createdBy &&
+          String(doc.createdBy?._id ?? doc.createdBy) !== String(filter.createdBy)
+        ) {
+          return false;
+        }
+        if (filter.status) {
+          if (typeof filter.status === 'string' && doc.status !== filter.status) return false;
+          if (filter.status.$in && !filter.status.$in.includes(doc.status)) return false;
+        }
+        if (filter.resolvedAt !== undefined) {
+          const docMs = doc.resolvedAt ? new Date(doc.resolvedAt).getTime() : null;
+          const filterMs = filter.resolvedAt ? new Date(filter.resolvedAt).getTime() : null;
+          if (docMs !== filterMs) return false;
+        }
+        if (filter.$or) {
+          const matchedOr = filter.$or.some((clause) => {
+            if (clause.createdBy) {
+              return String(doc.createdBy?._id ?? doc.createdBy) === String(clause.createdBy);
+            }
+            if (clause.assignedTo) {
+              return (
+                doc.assignedTo !== null &&
+                String(doc.assignedTo?._id ?? doc.assignedTo) === String(clause.assignedTo)
+              );
+            }
+            return false;
+          });
+          if (!matchedOr) return false;
+        }
+        return true;
+      };
+
+      const wrapQuery = (value) => {
+        const chain = {
+          select: vi.fn().mockReturnThis(),
+          populate: vi.fn().mockReturnThis(),
+          lean: vi.fn().mockResolvedValue(value),
+        };
+        return chain;
+      };
+
+      vi.spyOn(Incident, 'findById').mockImplementation((id) => {
+        const found = store.get(String(id)) || null;
+        return wrapQuery(found ? { ...found } : null);
+      });
+
+      const updateSpy = vi
+        .spyOn(Incident, 'findOneAndUpdate')
+        .mockImplementation((filter, update) => {
+          for (const [key, doc] of store.entries()) {
+            if (matchesIncidentFilter(doc, filter)) {
+              const nextDoc = { ...doc, ...(update.$set || {}) };
+              store.set(key, nextDoc);
+              return wrapQuery({ ...nextDoc });
+            }
+          }
+          return wrapQuery(null);
+        });
+
+      const deleteSpy = vi.spyOn(Incident, 'deleteOne').mockImplementation(async (filter) => {
+        for (const [key, doc] of store.entries()) {
+          if (matchesIncidentFilter(doc, filter)) {
+            store.delete(key);
+            return { deletedCount: 1 };
+          }
+        }
+        return { deletedCount: 0 };
+      });
+
+      return { store, updateSpy, deleteSpy };
+    };
+
     it('allows the creator to update editable metadata and reassign a valid user', async () => {
       const incident = createMockIncidentDoc({
         createdBy: creator._id,
         status: 'Open',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
+      const { store, updateSpy } = setupAtomicIncidentStore([incident]);
       vi.spyOn(User, 'exists').mockResolvedValue({ _id: assignee._id });
 
       const response = await request(app)
@@ -441,10 +519,11 @@ describe('Incident Management APIs (/api/incidents)', () => {
         });
 
       expect(response.status).toBe(200);
-      expect(incident.save).toHaveBeenCalledTimes(1);
-      expect(incident.title).toBe('Payment gateway timeout in EU');
-      expect(incident.severity).toBe('High');
-      expect(incident.assignedTo).toBe(String(assignee._id));
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      const updated = store.get(String(incident._id));
+      expect(updated.title).toBe('Payment gateway timeout in EU');
+      expect(updated.severity).toBe('High');
+      expect(updated.assignedTo).toBe(String(assignee._id));
     });
 
     it('forbids non-creators and assigned developers from editing creator-only metadata', async () => {
@@ -453,7 +532,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
         assignedTo: assignee._id,
         status: 'Open',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
+      const { store } = setupAtomicIncidentStore([incident]);
 
       const otherRes = await request(app)
         .patch(`/api/incidents/${incident._id}`)
@@ -466,12 +545,12 @@ describe('Incident Management APIs (/api/incidents)', () => {
         .set('Authorization', `Bearer ${assigneeToken}`)
         .send({ severity: 'Low' });
       expect(assigneeRes.status).toBe(403);
-      expect(incident.save).not.toHaveBeenCalled();
+      expect(store.get(String(incident._id)).title).toBe(incident.title);
     });
 
     it('rejects invalid assignedTo and blocks editing Resolved or Closed incidents', async () => {
       const openIncident = createMockIncidentDoc({ createdBy: creator._id, status: 'Open' });
-      vi.spyOn(Incident, 'findById').mockResolvedValueOnce(openIncident);
+      setupAtomicIncidentStore([openIncident]);
       vi.spyOn(User, 'exists').mockResolvedValueOnce(null);
 
       const missingAssigneeRes = await request(app)
@@ -485,7 +564,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
           createdBy: creator._id,
           status: lockedStatus,
         });
-        vi.spyOn(Incident, 'findById').mockResolvedValueOnce(lockedIncident);
+        const { store } = setupAtomicIncidentStore([lockedIncident]);
 
         const res = await request(app)
           .patch(`/api/incidents/${lockedIncident._id}`)
@@ -493,7 +572,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
           .send({ title: 'Late edit attempt' });
 
         expect(res.status).toBe(409);
-        expect(lockedIncident.save).not.toHaveBeenCalled();
+        expect(store.get(String(lockedIncident._id)).title).toBe(lockedIncident.title);
       }
     });
 
@@ -531,14 +610,87 @@ describe('Incident Management APIs (/api/incidents)', () => {
     });
   });
 
-  describe('PATCH /api/incidents/:id/status (Lifecycle Transitions)', () => {
-    it('allows Open -> Investigating -> Resolved -> Closed with server-managed timestamps', async () => {
+  describe('PATCH /api/incidents/:id/status (Lifecycle Transitions, Timestamp Invariant & Concurrency)', () => {
+    const setupAtomicStore = (initialDocs) => {
+      const store = new Map(initialDocs.map((doc) => [String(doc._id), { ...doc }]));
+
+      const matchesFilter = (doc, filter) => {
+        if (filter._id && String(doc._id) !== String(filter._id)) return false;
+        if (
+          filter.createdBy &&
+          String(doc.createdBy?._id ?? doc.createdBy) !== String(filter.createdBy)
+        ) {
+          return false;
+        }
+        if (filter.status) {
+          if (typeof filter.status === 'string' && doc.status !== filter.status) return false;
+          if (filter.status.$in && !filter.status.$in.includes(doc.status)) return false;
+        }
+        if (filter.resolvedAt !== undefined) {
+          const docMs = doc.resolvedAt ? new Date(doc.resolvedAt).getTime() : null;
+          const filterMs = filter.resolvedAt ? new Date(filter.resolvedAt).getTime() : null;
+          if (docMs !== filterMs) return false;
+        }
+        if (filter.$or) {
+          const matchedOr = filter.$or.some((clause) => {
+            if (clause.createdBy) {
+              return String(doc.createdBy?._id ?? doc.createdBy) === String(clause.createdBy);
+            }
+            if (clause.assignedTo) {
+              return (
+                doc.assignedTo !== null &&
+                String(doc.assignedTo?._id ?? doc.assignedTo) === String(clause.assignedTo)
+              );
+            }
+            return false;
+          });
+          if (!matchedOr) return false;
+        }
+        return true;
+      };
+
+      const wrapQuery = (value) => ({
+        select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue(value),
+      });
+
+      vi.spyOn(Incident, 'findById').mockImplementation((id) => {
+        const found = store.get(String(id)) || null;
+        return wrapQuery(found ? { ...found } : null);
+      });
+
+      vi.spyOn(Incident, 'findOneAndUpdate').mockImplementation((filter, update) => {
+        for (const [key, doc] of store.entries()) {
+          if (matchesFilter(doc, filter)) {
+            const nextDoc = { ...doc, ...(update.$set || {}) };
+            store.set(key, nextDoc);
+            return wrapQuery({ ...nextDoc });
+          }
+        }
+        return wrapQuery(null);
+      });
+
+      const deleteSpy = vi.spyOn(Incident, 'deleteOne').mockImplementation(async (filter) => {
+        for (const [key, doc] of store.entries()) {
+          if (matchesFilter(doc, filter)) {
+            store.delete(key);
+            return { deletedCount: 1 };
+          }
+        }
+        return { deletedCount: 0 };
+      });
+
+      return { store, deleteSpy };
+    };
+
+    it('allows Open -> Investigating -> Resolved -> Closed with server-managed timestamps and strict closedAt > resolvedAt', async () => {
       const incident = createMockIncidentDoc({
         createdBy: creator._id,
         assignedTo: assignee._id,
         status: 'Open',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
+      const { store } = setupAtomicStore([incident]);
 
       // Open -> Investigating (by assigned developer)
       const investigatingRes = await request(app)
@@ -547,9 +699,9 @@ describe('Incident Management APIs (/api/incidents)', () => {
         .send({ status: 'Investigating' });
 
       expect(investigatingRes.status).toBe(200);
-      expect(incident.status).toBe('Investigating');
-      expect(incident.resolvedAt).toBeNull();
-      expect(incident.closedAt).toBeNull();
+      expect(store.get(String(incident._id)).status).toBe('Investigating');
+      expect(store.get(String(incident._id)).resolvedAt).toBeNull();
+      expect(store.get(String(incident._id)).closedAt).toBeNull();
 
       // Investigating -> Resolved (by assigned developer with resolutionNotes)
       const resolvedRes = await request(app)
@@ -561,22 +713,30 @@ describe('Incident Management APIs (/api/incidents)', () => {
         });
 
       expect(resolvedRes.status).toBe(200);
-      expect(incident.status).toBe('Resolved');
-      expect(incident.resolutionNotes).toBe('Payment gateway configuration fixed.');
-      expect(incident.resolvedAt).toBeInstanceOf(Date);
-      expect(incident.closedAt).toBeNull();
-      const recordedResolvedAt = incident.resolvedAt;
+      const afterResolve = store.get(String(incident._id));
+      expect(afterResolve.status).toBe('Resolved');
+      expect(afterResolve.resolutionNotes).toBe('Payment gateway configuration fixed.');
+      expect(afterResolve.resolvedAt).toBeInstanceOf(Date);
+      expect(afterResolve.closedAt).toBeNull();
+      const recordedResolvedAt = afterResolve.resolvedAt;
 
-      // Resolved -> Closed (by creator) preserves resolvedAt and sets closedAt
-      const closedRes = await request(app)
-        .patch(`/api/incidents/${incident._id}/status`)
-        .set('Authorization', `Bearer ${creatorToken}`)
-        .send({ status: 'Closed' });
+      // Resolved -> Closed (by creator) preserves resolvedAt and enforces closedAt > resolvedAt even in same millisecond
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(recordedResolvedAt.getTime());
+      try {
+        const closedRes = await request(app)
+          .patch(`/api/incidents/${incident._id}/status`)
+          .set('Authorization', `Bearer ${creatorToken}`)
+          .send({ status: 'Closed' });
 
-      expect(closedRes.status).toBe(200);
-      expect(incident.status).toBe('Closed');
-      expect(incident.resolvedAt).toBe(recordedResolvedAt);
-      expect(incident.closedAt).toBeInstanceOf(Date);
+        expect(closedRes.status).toBe(200);
+        const afterClose = store.get(String(incident._id));
+        expect(afterClose.status).toBe('Closed');
+        expect(afterClose.resolvedAt.getTime()).toBe(recordedResolvedAt.getTime());
+        expect(afterClose.closedAt).toBeInstanceOf(Date);
+        expect(afterClose.closedAt.getTime()).toBeGreaterThan(afterClose.resolvedAt.getTime());
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
 
     it('rejects invalid status transitions including skipping states and reopening Closed incidents', async () => {
@@ -597,7 +757,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
           createdBy: creator._id,
           status: fromStatus,
         });
-        vi.spyOn(Incident, 'findById').mockResolvedValueOnce(incident);
+        const { store } = setupAtomicStore([incident]);
 
         const res = await request(app)
           .patch(`/api/incidents/${incident._id}/status`)
@@ -605,7 +765,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
           .send({ status: toStatus, ...extra });
 
         expect(res.status).toBe(400);
-        expect(incident.save).not.toHaveBeenCalled();
+        expect(store.get(String(incident._id)).status).toBe(fromStatus);
       }
     });
 
@@ -614,7 +774,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
         createdBy: creator._id,
         status: 'Investigating',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
+      const { store } = setupAtomicStore([incident]);
 
       const missingNotesRes = await request(app)
         .patch(`/api/incidents/${incident._id}/status`)
@@ -627,7 +787,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
         .set('Authorization', `Bearer ${creatorToken}`)
         .send({ status: 'Resolved', resolutionNotes: '   ' });
       expect(blankNotesRes.status).toBe(400);
-      expect(incident.save).not.toHaveBeenCalled();
+      expect(store.get(String(incident._id)).status).toBe('Investigating');
     });
 
     it('rejects unauthorised status changes and prevents client timestamp manipulation', async () => {
@@ -636,7 +796,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
         assignedTo: assignee._id,
         status: 'Open',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
+      const { store } = setupAtomicStore([incident]);
 
       const unauthRes = await request(app)
         .patch(`/api/incidents/${incident._id}/status`)
@@ -653,18 +813,121 @@ describe('Incident Management APIs (/api/incidents)', () => {
           closedAt: '2020-01-02T00:00:00.000Z',
         });
       expect(timestampRes.status).toBe(400);
-      expect(incident.save).not.toHaveBeenCalled();
+      expect(store.get(String(incident._id)).status).toBe('Open');
+    });
+
+    it('handles two concurrent status transitions atomically so only one succeeds', async () => {
+      const incident = createMockIncidentDoc({
+        createdBy: creator._id,
+        assignedTo: assignee._id,
+        status: 'Open',
+      });
+      setupAtomicStore([incident]);
+
+      const [resA, resB] = await Promise.all([
+        request(app)
+          .patch(`/api/incidents/${incident._id}/status`)
+          .set('Authorization', `Bearer ${creatorToken}`)
+          .send({ status: 'Investigating' }),
+        request(app)
+          .patch(`/api/incidents/${incident._id}/status`)
+          .set('Authorization', `Bearer ${assigneeToken}`)
+          .send({ status: 'Investigating' }),
+      ]);
+
+      const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 409]);
+    });
+
+    it('handles concurrent delete and status transition atomically so only one succeeds', async () => {
+      const incident = createMockIncidentDoc({
+        createdBy: creator._id,
+        assignedTo: assignee._id,
+        status: 'Open',
+      });
+      setupAtomicStore([incident]);
+
+      const [deleteRes, transitionRes] = await Promise.all([
+        request(app)
+          .delete(`/api/incidents/${incident._id}`)
+          .set('Authorization', `Bearer ${creatorToken}`),
+        request(app)
+          .patch(`/api/incidents/${incident._id}/status`)
+          .set('Authorization', `Bearer ${assigneeToken}`)
+          .send({ status: 'Investigating' }),
+      ]);
+
+      const succeeded = [deleteRes, transitionRes].filter((r) => r.status === 200);
+      const failed = [deleteRes, transitionRes].filter((r) => r.status !== 200);
+      expect(succeeded).toHaveLength(1);
+      expect(failed).toHaveLength(1);
+      expect([404, 409]).toContain(failed[0].status);
+    });
+
+    it('prevents a stale metadata update from overwriting a concurrently resolved incident', async () => {
+      const incident = createMockIncidentDoc({
+        createdBy: creator._id,
+        assignedTo: assignee._id,
+        status: 'Investigating',
+      });
+      const { store } = setupAtomicStore([incident]);
+
+      // Resolve first, then attempt stale metadata update concurrently
+      const [resolveRes, editRes] = await Promise.all([
+        request(app)
+          .patch(`/api/incidents/${incident._id}/status`)
+          .set('Authorization', `Bearer ${assigneeToken}`)
+          .send({ status: 'Resolved', resolutionNotes: 'Root cause fixed and deployed.' }),
+        request(app)
+          .patch(`/api/incidents/${incident._id}`)
+          .set('Authorization', `Bearer ${creatorToken}`)
+          .send({ title: 'Stale concurrent title edit' }),
+      ]);
+
+      expect(resolveRes.status).toBe(200);
+      expect(store.get(String(incident._id)).status).toBe('Resolved');
+      if (editRes.status === 409) {
+        expect(store.get(String(incident._id)).title).toBe(incident.title);
+      } else {
+        // If edit ran strictly before resolve, verify subsequent edit after resolve is rejected
+        expect(editRes.status).toBe(200);
+        const lateEdit = await request(app)
+          .patch(`/api/incidents/${incident._id}`)
+          .set('Authorization', `Bearer ${creatorToken}`)
+          .send({ title: 'Post-resolution edit must fail' });
+        expect(lateEdit.status).toBe(409);
+      }
     });
   });
 
-  describe('DELETE /api/incidents/:id (Delete)', () => {
-    it('allows the creator to delete an Open incident', async () => {
+  describe('DELETE /api/incidents/:id (Atomic Conditional Delete)', () => {
+    const setupAtomicDeleteStore = (initialDocs) => {
+      const store = new Map(initialDocs.map((doc) => [String(doc._id), { ...doc }]));
+      vi.spyOn(Incident, 'findById').mockImplementation((id) => ({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockResolvedValue(store.get(String(id)) || null),
+      }));
+      const deleteSpy = vi.spyOn(Incident, 'deleteOne').mockImplementation(async (filter) => {
+        const doc = store.get(String(filter._id));
+        if (
+          doc &&
+          String(doc.createdBy) === String(filter.createdBy) &&
+          doc.status === filter.status
+        ) {
+          store.delete(String(filter._id));
+          return { deletedCount: 1 };
+        }
+        return { deletedCount: 0 };
+      });
+      return { store, deleteSpy };
+    };
+
+    it('allows the creator to delete an Open incident via conditional delete', async () => {
       const incident = createMockIncidentDoc({
         createdBy: creator._id,
         status: 'Open',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
-      const deleteSpy = vi.spyOn(Incident, 'deleteOne').mockResolvedValue({ deletedCount: 1 });
+      const { deleteSpy } = setupAtomicDeleteStore([incident]);
 
       const response = await request(app)
         .delete(`/api/incidents/${incident._id}`)
@@ -676,7 +939,11 @@ describe('Incident Management APIs (/api/incidents)', () => {
         message: 'Incident deleted successfully',
         data: { id: String(incident._id) },
       });
-      expect(deleteSpy).toHaveBeenCalledWith({ _id: incident._id });
+      expect(deleteSpy).toHaveBeenCalledWith({
+        _id: String(incident._id),
+        createdBy: String(creator._id),
+        status: 'Open',
+      });
     });
 
     it('forbids non-creators and assigned developers from deleting an incident', async () => {
@@ -685,8 +952,7 @@ describe('Incident Management APIs (/api/incidents)', () => {
         assignedTo: assignee._id,
         status: 'Open',
       });
-      vi.spyOn(Incident, 'findById').mockResolvedValue(incident);
-      const deleteSpy = vi.spyOn(Incident, 'deleteOne');
+      const { store } = setupAtomicDeleteStore([incident]);
 
       const otherRes = await request(app)
         .delete(`/api/incidents/${incident._id}`)
@@ -697,18 +963,16 @@ describe('Incident Management APIs (/api/incidents)', () => {
         .delete(`/api/incidents/${incident._id}`)
         .set('Authorization', `Bearer ${assigneeToken}`);
       expect(assigneeRes.status).toBe(403);
-      expect(deleteSpy).not.toHaveBeenCalled();
+      expect(store.has(String(incident._id))).toBe(true);
     });
 
     it('rejects deleting Investigating, Resolved, or Closed incidents with HTTP 409', async () => {
-      const deleteSpy = vi.spyOn(Incident, 'deleteOne');
-
       for (const status of ['Investigating', 'Resolved', 'Closed']) {
         const incident = createMockIncidentDoc({
           createdBy: creator._id,
           status,
         });
-        vi.spyOn(Incident, 'findById').mockResolvedValueOnce(incident);
+        const { store } = setupAtomicDeleteStore([incident]);
 
         const res = await request(app)
           .delete(`/api/incidents/${incident._id}`)
@@ -716,9 +980,8 @@ describe('Incident Management APIs (/api/incidents)', () => {
 
         expect(res.status).toBe(409);
         expect(res.body.message).toBe('Only Open incidents can be deleted');
+        expect(store.has(String(incident._id))).toBe(true);
       }
-
-      expect(deleteSpy).not.toHaveBeenCalled();
     });
   });
 });

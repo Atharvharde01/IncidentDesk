@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { MIN_JWT_SECRET_LENGTH } from '../config/env.js';
-import { getUserById } from '../services/authService.js';
+import { getAuthenticatedUserById } from '../services/authService.js';
 import AppError from '../utils/AppError.js';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER } from '../utils/generateToken.js';
 
@@ -44,12 +44,25 @@ export const authenticate = async (req, _res, next) => {
       return next(new AppError(INVALID_TOKEN_MESSAGE, 401));
     }
 
-    const user = await getUserById(subject);
-    if (!user) {
+    const rawTokenVersion = payload?.tokenVersion;
+    let jwtTokenVersion = 0;
+    if (rawTokenVersion !== undefined) {
+      if (!Number.isSafeInteger(rawTokenVersion) || rawTokenVersion < 0) {
+        return next(new AppError(INVALID_TOKEN_MESSAGE, 401));
+      }
+      jwtTokenVersion = rawTokenVersion;
+    }
+
+    const authState = await getAuthenticatedUserById(subject);
+    if (!authState) {
       return next(new AppError(INVALID_TOKEN_MESSAGE, 401));
     }
 
-    req.user = user;
+    if (jwtTokenVersion !== authState.tokenVersion) {
+      return next(new AppError(INVALID_TOKEN_MESSAGE, 401));
+    }
+
+    req.user = authState.user;
     return next();
   } catch (error) {
     return next(error);

@@ -18,7 +18,9 @@
     "test:server": "npm run test --workspace=server",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "seed:demo": "node server/scripts/seedDemoWorkspace.js",
+    "rotate:demo-passwords": "node server/scripts/rotateDemoPasswords.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

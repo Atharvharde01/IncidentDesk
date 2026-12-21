@@ -17,8 +17,8 @@ const createEmailValidator = () =>
     .bail()
     .toLowerCase();
 
-const createPasswordValidator = () =>
-  body('password')
+const createPasswordValidator = (fieldName = 'password') =>
+  body(fieldName)
     .exists({ values: 'falsy' })
     .withMessage('Password is required')
     .bail()
@@ -43,7 +43,67 @@ export const registerValidators = [
     .isLength({ min: 2, max: 80 })
     .withMessage('Name must be between 2 and 80 characters'),
   createEmailValidator(),
-  createPasswordValidator(),
+  createPasswordValidator('password'),
 ];
 
-export const loginValidators = [createEmailValidator(), createPasswordValidator()];
+export const loginValidators = [createEmailValidator(), createPasswordValidator('password')];
+
+export const forgotPasswordValidators = [createEmailValidator()];
+
+export const resetPasswordValidators = [
+  body('token')
+    .exists({ values: 'falsy' })
+    .withMessage('Password reset token is required')
+    .bail()
+    .isString()
+    .withMessage('Password reset token must be a string')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('Password reset token is required'),
+  createPasswordValidator('newPassword'),
+];
+
+const PROFILE_ALLOWED_FIELDS = new Set(['name']);
+
+const validateProfileAllowedFields = (req, res, next) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Validation failed',
+      errors: [{ field: 'body', message: 'Request body must be a JSON object' }],
+    });
+  }
+
+  const keys = Object.keys(req.body);
+  const disallowedKeys = keys.filter(
+    (key) => !PROFILE_ALLOWED_FIELDS.has(key) || key.startsWith('$') || key.startsWith('__')
+  );
+
+  if (disallowedKeys.length > 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Validation failed',
+      errors: disallowedKeys.map((field) => ({
+        field,
+        message: `Field '${field}' cannot be modified through profile update`,
+      })),
+    });
+  }
+
+  return next();
+};
+
+export const updateProfileValidators = [
+  validateProfileAllowedFields,
+  body('name')
+    .exists({ values: 'falsy' })
+    .withMessage('Name is required')
+    .bail()
+    .isString()
+    .withMessage('Name must be a string')
+    .bail()
+    .trim()
+    .isLength({ min: 2, max: 80 })
+    .withMessage('Name must be between 2 and 80 characters'),
+];

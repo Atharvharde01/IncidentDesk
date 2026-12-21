@@ -23,6 +23,21 @@ const userSchema = new mongoose.Schema(
       required: [true, 'Password hash is required'],
       select: false,
     },
+    passwordResetTokenHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    passwordResetExpiresAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      min: [0, 'Token version must be non-negative'],
+    },
   },
   {
     timestamps: true,
@@ -30,6 +45,8 @@ const userSchema = new mongoose.Schema(
     toJSON: {
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.passwordResetTokenHash;
+        delete ret.passwordResetExpiresAt;
         delete ret.__v;
         return ret;
       },
@@ -37,12 +54,16 @@ const userSchema = new mongoose.Schema(
     toObject: {
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.passwordResetTokenHash;
+        delete ret.passwordResetExpiresAt;
         delete ret.__v;
         return ret;
       },
     },
   }
 );
+
+userSchema.index({ passwordResetTokenHash: 1 }, { sparse: true });
 
 const User = mongoose.models.User || mongoose.model('User', userSchema);
 

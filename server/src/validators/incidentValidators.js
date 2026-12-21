@@ -260,8 +260,8 @@ export const listIncidentsValidators = [
 
   query('assignedTo')
     .optional()
-    .custom((value) => isCanonicalObjectId(value))
-    .withMessage('assignedTo filter must be a valid MongoDB ObjectId'),
+    .custom((value) => value === 'unassigned' || isCanonicalObjectId(value))
+    .withMessage('assignedTo filter must be a valid MongoDB ObjectId or "unassigned"'),
 
   query('createdBy')
     .optional()

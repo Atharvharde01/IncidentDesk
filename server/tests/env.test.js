@@ -119,4 +119,43 @@ describe('Environment Configuration Validation', () => {
       );
     }
   });
+
+  it('validates optional SMTP settings when provided without exposing SMTP_PASS', () => {
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        SMTP_HOST: 'smtp.example.com',
+        SMTP_PORT: '587',
+        SMTP_SECURE: 'false',
+        SMTP_USER: 'mailer@example.com',
+        SMTP_PASS: 'super-secret-smtp-pass',
+        MAIL_FROM: 'IncidentDesk <no-reply@example.com>',
+      })
+    ).not.toThrow();
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        SMTP_HOST: 'smtp.example.com',
+        SMTP_PORT: '99999',
+        MAIL_FROM: 'invalid-email',
+      })
+    ).toThrow(/SMTP_PORT must be a valid integer/);
+
+    const fakePass = 'never-leak-this-smtp-password';
+    let caught;
+    try {
+      validateEnv({
+        ...validEnv,
+        SMTP_HOST: 'smtp.example.com',
+        SMTP_PASS: fakePass,
+        MAIL_FROM: 'no-reply@example.com',
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeDefined();
+    expect(caught.message).toMatch(/SMTP_USER and SMTP_PASS must both be provided/);
+    expect(caught.message).not.toContain(fakePass);
+  });
 });

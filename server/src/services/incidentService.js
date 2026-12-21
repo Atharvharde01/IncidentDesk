@@ -7,11 +7,19 @@ export const DEFAULT_PAGE = 1;
 export const DEFAULT_LIMIT = 10;
 export const MAX_LIMIT = 100;
 
+export const EDITABLE_STATUSES = Object.freeze(['Open', 'Investigating']);
+
 export const ALLOWED_STATUS_TRANSITIONS = Object.freeze({
   Open: Object.freeze(['Investigating']),
   Investigating: Object.freeze(['Resolved']),
   Resolved: Object.freeze(['Closed']),
   Closed: Object.freeze([]),
+});
+
+const REQUIRED_PREVIOUS_STATUS = Object.freeze({
+  Investigating: 'Open',
+  Resolved: 'Investigating',
+  Closed: 'Resolved',
 });
 
 export const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -70,6 +78,23 @@ const verifyAssigneeExists = async (assignedTo) => {
   return assignedTo;
 };
 
+const findIncidentStateForError = async (incidentId, fields) =>
+  Incident.findById(incidentId).select(fields).lean();
+
+const isAuthorizedStatusActor = (incident, userId) => {
+  const isCreator = extractUserId(incident.createdBy) === userId;
+  const isAssignee = incident.assignedTo !== null && extractUserId(incident.assignedTo) === userId;
+  return isCreator || isAssignee;
+};
+
+export const computeStrictClosedAt = (resolvedAt, nowMs = Date.now()) => {
+  const resolvedAtMs = resolvedAt ? new Date(resolvedAt).getTime() : 0;
+  if (resolvedAtMs && !Number.isNaN(resolvedAtMs) && nowMs <= resolvedAtMs) {
+    return new Date(resolvedAtMs + 1);
+  }
+  return new Date(nowMs);
+};
+
 export const createIncident = async (payload, currentUser) => {
   if (!currentUser?.id) {
     throw new AppError('Authentication required', 401);
@@ -111,7 +136,9 @@ export const listIncidents = async (queryParams = {}) => {
   if (queryParams.environment) {
     filter.environment = queryParams.environment;
   }
-  if (queryParams.assignedTo) {
+  if (queryParams.assignedTo === 'unassigned') {
+    filter.assignedTo = null;
+  } else if (queryParams.assignedTo) {
     filter.assignedTo = queryParams.assignedTo;
   }
   if (queryParams.createdBy) {
@@ -179,45 +206,58 @@ export const updateIncidentDetails = async (incidentId, payload, currentUser) =>
     throw new AppError('Authentication required', 401);
   }
 
-  const incident = await Incident.findById(incidentId);
-  if (!incident) {
+  const currentUserId = String(currentUser.id);
+  const updateFields = {};
+
+  if (Object.hasOwn(payload, 'title')) {
+    updateFields.title = payload.title.trim();
+  }
+  if (Object.hasOwn(payload, 'description')) {
+    updateFields.description = payload.description.trim();
+  }
+  if (Object.hasOwn(payload, 'affectedService')) {
+    updateFields.affectedService = payload.affectedService.trim();
+  }
+  if (Object.hasOwn(payload, 'environment')) {
+    updateFields.environment = payload.environment;
+  }
+  if (Object.hasOwn(payload, 'severity')) {
+    updateFields.severity = payload.severity;
+  }
+  if (Object.hasOwn(payload, 'assignedTo')) {
+    updateFields.assignedTo = await verifyAssigneeExists(payload.assignedTo);
+  }
+
+  // Atomic conditional update: creator ownership AND editable status verified in one DB write.
+  const updated = await Incident.findOneAndUpdate(
+    {
+      _id: incidentId,
+      createdBy: currentUserId,
+      status: { $in: EDITABLE_STATUSES },
+    },
+    { $set: updateFields },
+    { returnDocument: 'after', runValidators: true }
+  )
+    .populate('createdBy', SAFE_USER_SELECT)
+    .populate('assignedTo', SAFE_USER_SELECT)
+    .lean();
+
+  if (updated) {
+    return formatIncident(updated);
+  }
+
+  const existing = await findIncidentStateForError(incidentId, 'createdBy status');
+  if (!existing) {
     throw new AppError('Incident not found', 404);
   }
-
-  if (extractUserId(incident.createdBy) !== String(currentUser.id)) {
+  if (extractUserId(existing.createdBy) !== currentUserId) {
     throw new AppError('Only the incident creator can edit incident details', 403);
   }
-
-  if (incident.status === 'Resolved' || incident.status === 'Closed') {
+  if (!EDITABLE_STATUSES.includes(existing.status)) {
     throw new AppError('Resolved or closed incidents cannot be edited', 409);
   }
 
-  if (Object.hasOwn(payload, 'title')) {
-    incident.title = payload.title.trim();
-  }
-  if (Object.hasOwn(payload, 'description')) {
-    incident.description = payload.description.trim();
-  }
-  if (Object.hasOwn(payload, 'affectedService')) {
-    incident.affectedService = payload.affectedService.trim();
-  }
-  if (Object.hasOwn(payload, 'environment')) {
-    incident.environment = payload.environment;
-  }
-  if (Object.hasOwn(payload, 'severity')) {
-    incident.severity = payload.severity;
-  }
-  if (Object.hasOwn(payload, 'assignedTo')) {
-    incident.assignedTo = await verifyAssigneeExists(payload.assignedTo);
-  }
-
-  await incident.save();
-  await incident.populate([
-    { path: 'createdBy', select: SAFE_USER_SELECT },
-    { path: 'assignedTo', select: SAFE_USER_SELECT },
-  ]);
-
-  return formatIncident(incident);
+  throw new AppError('Incident was modified concurrently; please retry', 409);
 };
 
 export const updateIncidentStatus = async (incidentId, payload, currentUser) => {
@@ -225,55 +265,114 @@ export const updateIncidentStatus = async (incidentId, payload, currentUser) => 
     throw new AppError('Authentication required', 401);
   }
 
-  const incident = await Incident.findById(incidentId);
-  if (!incident) {
-    throw new AppError('Incident not found', 404);
+  const currentUserId = String(currentUser.id);
+  const nextStatus = payload.status;
+  const expectedCurrentStatus = REQUIRED_PREVIOUS_STATUS[nextStatus];
+
+  if (!expectedCurrentStatus) {
+    const existing = await findIncidentStateForError(incidentId, 'status createdBy assignedTo');
+    if (!existing) {
+      throw new AppError('Incident not found', 404);
+    }
+    if (!isAuthorizedStatusActor(existing, currentUserId)) {
+      throw new AppError(
+        'Only the incident creator or assigned developer can update incident status',
+        403
+      );
+    }
+    throw new AppError(`Invalid status transition from ${existing.status} to ${nextStatus}`, 400);
   }
 
-  const currentUserId = String(currentUser.id);
-  const isCreator = extractUserId(incident.createdBy) === currentUserId;
-  const isAssignee =
-    incident.assignedTo !== null && extractUserId(incident.assignedTo) === currentUserId;
+  let conditionalFilter = {
+    _id: incidentId,
+    status: expectedCurrentStatus,
+    $or: [{ createdBy: currentUserId }, { assignedTo: currentUserId }],
+  };
+  let updateSet;
 
-  if (!isCreator && !isAssignee) {
+  if (nextStatus === 'Investigating') {
+    updateSet = {
+      status: 'Investigating',
+      resolvedAt: null,
+      closedAt: null,
+    };
+  } else if (nextStatus === 'Resolved') {
+    const notes = typeof payload.resolutionNotes === 'string' ? payload.resolutionNotes.trim() : '';
+    if (!notes) {
+      throw new AppError('Resolution notes are required when resolving an incident', 400);
+    }
+    updateSet = {
+      status: 'Resolved',
+      resolutionNotes: notes,
+      resolvedAt: new Date(),
+      closedAt: null,
+    };
+  } else if (nextStatus === 'Closed') {
+    const currentSnapshot = await findIncidentStateForError(
+      incidentId,
+      'status createdBy assignedTo resolvedAt'
+    );
+    if (!currentSnapshot) {
+      throw new AppError('Incident not found', 404);
+    }
+    if (!isAuthorizedStatusActor(currentSnapshot, currentUserId)) {
+      throw new AppError(
+        'Only the incident creator or assigned developer can update incident status',
+        403
+      );
+    }
+    if (currentSnapshot.status !== 'Resolved') {
+      if (currentSnapshot.status === 'Closed') {
+        throw new AppError('Incident status was already updated concurrently', 409);
+      }
+      throw new AppError(
+        `Invalid status transition from ${currentSnapshot.status} to ${nextStatus}`,
+        400
+      );
+    }
+
+    const closedAt = computeStrictClosedAt(currentSnapshot.resolvedAt);
+    conditionalFilter = {
+      _id: incidentId,
+      status: 'Resolved',
+      resolvedAt: currentSnapshot.resolvedAt,
+      $or: [{ createdBy: currentUserId }, { assignedTo: currentUserId }],
+    };
+    updateSet = {
+      status: 'Closed',
+      closedAt,
+    };
+  }
+
+  // Atomic conditional status transition verified against expected status & ownership.
+  const updated = await Incident.findOneAndUpdate(
+    conditionalFilter,
+    { $set: updateSet },
+    { returnDocument: 'after', runValidators: true }
+  )
+    .populate('createdBy', SAFE_USER_SELECT)
+    .populate('assignedTo', SAFE_USER_SELECT)
+    .lean();
+
+  if (updated) {
+    return formatIncident(updated);
+  }
+
+  const existing = await findIncidentStateForError(incidentId, 'status createdBy assignedTo');
+  if (!existing) {
+    throw new AppError('Incident not found', 404);
+  }
+  if (!isAuthorizedStatusActor(existing, currentUserId)) {
     throw new AppError(
       'Only the incident creator or assigned developer can update incident status',
       403
     );
   }
-
-  const nextStatus = payload.status;
-  const allowedNext = ALLOWED_STATUS_TRANSITIONS[incident.status] || [];
-  if (!allowedNext.includes(nextStatus)) {
-    throw new AppError(`Invalid status transition from ${incident.status} to ${nextStatus}`, 400);
+  if (existing.status === nextStatus) {
+    throw new AppError('Incident status was already updated concurrently', 409);
   }
 
-  if (nextStatus === 'Resolved') {
-    const notes = typeof payload.resolutionNotes === 'string' ? payload.resolutionNotes.trim() : '';
-    if (!notes) {
-      throw new AppError('Resolution notes are required when resolving an incident', 400);
-    }
-
-    incident.status = 'Resolved';
-    incident.resolutionNotes = notes;
-    incident.resolvedAt = new Date();
-    incident.closedAt = null;
-  } else if (nextStatus === 'Closed') {
-    incident.status = 'Closed';
-    incident.closedAt = new Date();
-  } else if (nextStatus === 'Investigating') {
-    incident.status = 'Investigating';
-    incident.resolvedAt = null;
-    incident.closedAt = null;
-  }
-
-  await incident.save();
-  await incident.populate([
-    { path: 'createdBy', select: SAFE_USER_SELECT },
-    { path: 'assignedTo', select: SAFE_USER_SELECT },
-  ]);
-
-  return formatIncident(incident);
+  throw new AppError(`Invalid status transition from ${existing.status} to ${nextStatus}`, 400);
 };
 
 export const deleteIncident = async (incidentId, currentUser) => {
@@ -281,20 +380,29 @@ export const deleteIncident = async (incidentId, currentUser) => {
     throw new AppError('Authentication required', 401);
   }
 
-  const incident = await Incident.findById(incidentId);
-  if (!incident) {
+  const currentUserId = String(currentUser.id);
+
+  // Atomic conditional delete: verifies ID, creator ownership, and Open status in one operation.
+  const result = await Incident.deleteOne({
+    _id: incidentId,
+    createdBy: currentUserId,
+    status: 'Open',
+  });
+
+  if (result?.deletedCount === 1) {
+    return { id: String(incidentId) };
+  }
+
+  const existing = await findIncidentStateForError(incidentId, 'createdBy status');
+  if (!existing) {
     throw new AppError('Incident not found', 404);
   }
-
-  if (extractUserId(incident.createdBy) !== String(currentUser.id)) {
+  if (extractUserId(existing.createdBy) !== currentUserId) {
     throw new AppError('Only the incident creator can delete an incident', 403);
   }
-
-  if (incident.status !== 'Open') {
+  if (existing.status !== 'Open') {
     throw new AppError('Only Open incidents can be deleted', 409);
   }
 
-  await Incident.deleteOne({ _id: incident._id });
-
-  return { id: String(incident._id) };
+  throw new AppError('Incident state changed concurrently; deletion aborted', 409);
 };

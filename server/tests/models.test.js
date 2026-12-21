@@ -51,27 +51,40 @@ describe('User Model Schema', () => {
     expect(invalidError.errors.email).toBeDefined();
   });
 
-  it('excludes passwordHash from default queries and JSON serialization', () => {
+  it('excludes passwordHash and password reset fields from default queries and JSON serialization', () => {
     const passwordPath = User.schema.path('passwordHash');
+    const resetHashPath = User.schema.path('passwordResetTokenHash');
+    const resetExpiryPath = User.schema.path('passwordResetExpiresAt');
     expect(passwordPath.options.select).toBe(false);
+    expect(resetHashPath.options.select).toBe(false);
+    expect(resetExpiryPath.options.select).toBe(false);
 
     const user = new User({
       name: 'Atharv',
       email: 'atharv@example.com',
       passwordHash: 'secret-bcrypt-hash',
+      passwordResetTokenHash: 'secret-reset-hash',
+      passwordResetExpiresAt: new Date(),
     });
+    expect(user.tokenVersion).toBe(0);
+
     const serialized = user.toJSON();
 
     expect(serialized.passwordHash).toBeUndefined();
+    expect(serialized.passwordResetTokenHash).toBeUndefined();
+    expect(serialized.passwordResetExpiresAt).toBeUndefined();
     expect(serialized.email).toBe('atharv@example.com');
   });
 
-  it('defines a unique index on email and enables timestamps', () => {
+  it('defines a unique index on email, sparse index on passwordResetTokenHash, and enables timestamps', () => {
     const indexes = User.schema.indexes();
     const emailIndex = indexes.find(([fields]) => fields.email === 1);
+    const resetIndex = indexes.find(([fields]) => fields.passwordResetTokenHash === 1);
 
     expect(emailIndex).toBeDefined();
     expect(emailIndex[1].unique).toBe(true);
+    expect(resetIndex).toBeDefined();
+    expect(resetIndex[1].sparse).toBe(true);
     expect(User.schema.options.timestamps).toBe(true);
   });
 });

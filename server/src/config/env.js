@@ -17,6 +17,9 @@ export const MAX_JWT_EXPIRES_IN_SECONDS = 86400;
 
 const MONGO_PROTOCOLS = ['mongodb:', 'mongodb+srv:'];
 const DURATION_REGEX = /^(\d+)([smhd]?)$/;
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DISPLAY_EMAIL_REGEX = /^.+<\s*[^\s@]+@[^\s@]+\.[^\s@]+\s*>$/;
+const PLACEHOLDER_REGEX = /<[^>]+>/;
 const UNIT_SECONDS = Object.freeze({
   '': 1,
   s: 1,
@@ -24,6 +27,37 @@ const UNIT_SECONDS = Object.freeze({
   h: 3600,
   d: 86400,
 });
+
+const isValidMailFrom = (value) =>
+  SIMPLE_EMAIL_REGEX.test(value) || DISPLAY_EMAIL_REGEX.test(value);
+
+export const getSmtpConfig = (rawEnv = process.env) => {
+  const host = typeof rawEnv.SMTP_HOST === 'string' ? rawEnv.SMTP_HOST.trim() : '';
+  const rawPort = rawEnv.SMTP_PORT !== undefined ? String(rawEnv.SMTP_PORT).trim() : '';
+  const rawSecure =
+    typeof rawEnv.SMTP_SECURE === 'string' ? rawEnv.SMTP_SECURE.trim().toLowerCase() : '';
+  const user = typeof rawEnv.SMTP_USER === 'string' ? rawEnv.SMTP_USER.trim() : '';
+  const pass = typeof rawEnv.SMTP_PASS === 'string' ? rawEnv.SMTP_PASS : '';
+  const from = typeof rawEnv.MAIL_FROM === 'string' ? rawEnv.MAIL_FROM.trim() : '';
+
+  const anyConfigured = Boolean(host || user || pass.trim() || from);
+
+  const port = rawPort ? Number(rawPort) : 587;
+  const secure = rawSecure === '' ? port === 465 : rawSecure === 'true';
+
+  return {
+    configured: Boolean(host && from),
+    anyConfigured,
+    host,
+    port,
+    rawPort,
+    secure,
+    rawSecure,
+    user,
+    pass,
+    from,
+  };
+};
 
 export const parseJwtExpirySeconds = (rawValue) => {
   if (typeof rawValue !== 'string' && typeof rawValue !== 'number') {
@@ -118,6 +152,45 @@ export const validateEnv = (rawEnv = process.env) => {
     errors.push(
       `JWT_EXPIRES_IN must be a valid positive duration up to ${MAX_JWT_EXPIRES_IN_SECONDS}s (e.g. 15m, 1h, 3600)`
     );
+  }
+
+  const smtp = getSmtpConfig(rawEnv);
+  if (smtp.anyConfigured) {
+    if (!smtp.host) {
+      errors.push('SMTP_HOST is required when SMTP email configuration is provided');
+    } else if (PLACEHOLDER_REGEX.test(smtp.host)) {
+      errors.push('SMTP_HOST contains unreplaced placeholder values');
+    }
+
+    if (
+      smtp.rawPort !== '' &&
+      (!Number.isInteger(smtp.port) || smtp.port < 1 || smtp.port > 65535)
+    ) {
+      errors.push('SMTP_PORT must be a valid integer between 1 and 65535');
+    }
+
+    if (smtp.rawSecure !== '' && smtp.rawSecure !== 'true' && smtp.rawSecure !== 'false') {
+      errors.push('SMTP_SECURE must be either true or false');
+    }
+
+    const hasUser = Boolean(smtp.user);
+    const hasPass = Boolean(smtp.pass.trim());
+    if (hasUser !== hasPass) {
+      errors.push('SMTP_USER and SMTP_PASS must both be provided together');
+    } else {
+      if (hasUser && PLACEHOLDER_REGEX.test(smtp.user)) {
+        errors.push('SMTP_USER contains unreplaced placeholder values');
+      }
+      if (hasPass && PLACEHOLDER_REGEX.test(smtp.pass)) {
+        errors.push('SMTP_PASS contains unreplaced placeholder values');
+      }
+    }
+
+    if (!smtp.from) {
+      errors.push('MAIL_FROM is required when SMTP email configuration is provided');
+    } else if (!isValidMailFrom(smtp.from)) {
+      errors.push('MAIL_FROM must be a valid email address');
+    }
   }
 
   if (errors.length > 0) {
