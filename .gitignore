@@ -1,5 +1,8 @@
-# Dependencies
+# Dependencies (ignore any root or nested node_modules directories)
 node_modules/
+**/node_modules/
+client/node_modules/
+server/node_modules/
 
 # Environment variables & private local credentials
 .env

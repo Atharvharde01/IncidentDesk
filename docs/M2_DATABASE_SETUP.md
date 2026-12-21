@@ -77,7 +77,7 @@ JWT_SECRET=
 
 ### Startup Sequence
 
-When running `npm run dev:server` (or `npm.cmd run dev:server` in Windows PowerShell):
+When running `npm run dev` inside `server/` (or `npm.cmd --prefix server run dev` in Windows PowerShell):
 
 1. `server/src/config/env.js` loads `server/.env`.
 2. `validateEnv()` validates `PORT`, `NODE_ENV`, `CLIENT_URL`, and `MONGODB_URI`.

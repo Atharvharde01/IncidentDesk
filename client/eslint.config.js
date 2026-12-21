@@ -5,11 +5,11 @@ import reactHooksPlugin from 'eslint-plugin-react-hooks';
 
 export default [
   {
-    ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**'],
+    ignores: ['node_modules/**', 'dist/**', 'coverage/**'],
   },
   js.configs.recommended,
   {
-    files: ['eslint.config.js', 'client/vite.config.js', 'server/vitest.config.js'],
+    files: ['eslint.config.js', 'vite.config.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -19,20 +19,7 @@ export default [
     },
   },
   {
-    files: ['server/**/*.js'],
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: {
-        ...globals.node,
-      },
-    },
-    rules: {
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
-    },
-  },
-  {
-    files: ['client/src/**/*.{js,jsx}'],
+    files: ['src/**/*.{js,jsx}'],
     plugins: {
       react: reactPlugin,
       'react-hooks': reactHooksPlugin,

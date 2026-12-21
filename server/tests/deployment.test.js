@@ -8,7 +8,7 @@ import { resetAuthRateLimiters } from '../src/routes/authRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '../..');
+const SERVER_ROOT = path.resolve(__dirname, '..');
 
 describe('Production Deployment Readiness (CORS, Trust Proxy, Rate Limiting, Vercel SPA)', () => {
   beforeEach(() => {
@@ -134,39 +134,19 @@ describe('Production Deployment Readiness (CORS, Trust Proxy, Rate Limiting, Ver
     });
   });
 
-  describe('Vercel Root SPA Rewrite Configuration', () => {
-    it('defines valid vercel.json at repository root with SPA fallback rewrite matching all React routes', () => {
-      const vercelConfigPath = path.join(REPO_ROOT, 'vercel.json');
-      expect(fs.existsSync(vercelConfigPath)).toBe(true);
+  describe('Independent Server Package & Render Configuration', () => {
+    it('declares an independent server package without workspace hoisting or frontend dependencies', () => {
+      const serverPkgPath = path.join(SERVER_ROOT, 'package.json');
+      const serverPkg = JSON.parse(fs.readFileSync(serverPkgPath, 'utf8'));
 
-      const vercelConfig = JSON.parse(fs.readFileSync(vercelConfigPath, 'utf8'));
-      expect(vercelConfig.$schema).toBe('https://openapi.vercel.sh/vercel.json');
-      expect(vercelConfig.installCommand).toBe('npm ci');
-      expect(vercelConfig.buildCommand).toBe('npm run build');
-      expect(vercelConfig.outputDirectory).toBe('client/dist');
-      expect(vercelConfig.rewrites).toEqual([
-        {
-          source: '/(.*)',
-          destination: '/index.html',
-        },
-      ]);
-
-      // Verify the SPA fallback pattern matches every direct client route path
-      const rewriteRegex = new RegExp(`^${vercelConfig.rewrites[0].source}$`);
-      const directSpaRoutes = [
-        '/login',
-        '/register',
-        '/dashboard',
-        '/incidents',
-        '/incidents/new',
-        '/incidents/6766ca20b3e2a10012346001',
-        '/incidents/6766ca20b3e2a10012346001/edit',
-        '/forgot-password',
-        '/reset-password',
-      ];
-      for (const routePath of directSpaRoutes) {
-        expect(rewriteRegex.test(routePath)).toBe(true);
-      }
+      expect(serverPkg.name).toBe('incidentdesk-server');
+      expect(serverPkg.scripts.start).toBe('node src/server.js');
+      expect(serverPkg.dependencies.express).toBeDefined();
+      expect(serverPkg.dependencies.mongoose).toBeDefined();
+      expect(serverPkg.dependencies.react).toBeUndefined();
+      expect(serverPkg.dependencies.vite).toBeUndefined();
+      expect(serverPkg.dependencies.nodemailer).toBeUndefined();
+      expect(serverPkg.devDependencies['eslint-plugin-react']).toBeUndefined();
     });
   });
 });

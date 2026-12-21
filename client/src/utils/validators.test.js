@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import vercelConfig from '../../vercel.json';
 import { INITIAL_MOCK_INCIDENTS } from '../data/mockData';
 import { resolveApiBaseUrl } from '../services/api';
 import { computeDashboardSummary, getUserInitials } from './formatters';
@@ -107,5 +108,31 @@ describe('Frontend validators and formatters (M3/M4 backend alignment)', () => {
     );
     expect(resolveApiBaseUrl('')).toBe('http://localhost:5000/api');
     expect(resolveApiBaseUrl(undefined)).toBe('http://localhost:5000/api');
+  });
+
+  it('configures client/vercel.json SPA fallback rewrites covering all direct React routes', () => {
+    expect(vercelConfig.$schema).toBe('https://openapi.vercel.sh/vercel.json');
+    expect(vercelConfig.rewrites).toEqual([
+      {
+        source: '/(.*)',
+        destination: '/index.html',
+      },
+    ]);
+
+    const rewriteRegex = new RegExp(`^${vercelConfig.rewrites[0].source}$`);
+    const directSpaRoutes = [
+      '/login',
+      '/register',
+      '/dashboard',
+      '/incidents',
+      '/incidents/new',
+      '/incidents/6766ca20b3e2a10012346001',
+      '/incidents/6766ca20b3e2a10012346001/edit',
+      '/forgot-password',
+      '/reset-password',
+    ];
+    for (const routePath of directSpaRoutes) {
+      expect(rewriteRegex.test(routePath)).toBe(true);
+    }
   });
 });

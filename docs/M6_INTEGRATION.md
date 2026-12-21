@@ -126,7 +126,7 @@ All M5 local preview artifacts (`M5 Preview · Sample Data` pill, `Preview Membe
 
 ## 7. Repeatable Demo Workspace Seeding & Password Rotation
 
-For demonstration and evaluation environments, [`server/scripts/seedDemoWorkspace.js`](../server/scripts/seedDemoWorkspace.js) (`npm run seed:demo`) and [`server/scripts/rotateDemoPasswords.js`](../server/scripts/rotateDemoPasswords.js) (`npm run rotate:demo-passwords`) provide explicit, guarded operational utilities:
+For demonstration and evaluation environments, [`server/scripts/seedDemoWorkspace.js`](../server/scripts/seedDemoWorkspace.js) (`npm run seed:demo` inside `server/`, or `npm --prefix server run seed:demo`) and [`server/scripts/rotateDemoPasswords.js`](../server/scripts/rotateDemoPasswords.js) (`npm run rotate:demo-passwords` inside `server/`, or `npm --prefix server run rotate:demo-passwords`) provide explicit, guarded operational utilities:
 
 - Both scripts strictly reject `NODE_ENV=production`, require exact database name `incidentdesk_db`, and require explicit opt-in flags (`ALLOW_DEMO_SEED=true` for seeding; `ALLOW_DEMO_PASSWORD_ROTATION=true` for rotating demo credentials).
 - Credentials files are validated against the exact intended 8-developer Latin-ASCII roster (`validateDeveloperRoster`) and kept exclusively in the private gitignored, ACL-restricted file `server/.demo-credentials.txt`. Zero plaintext passwords exist in source code, documentation, or Git.

@@ -1,17 +1,17 @@
 # Milestone 8 – Production Deployment Guide (Render + Vercel + MongoDB Atlas + Resend)
 
-This guide provides the exact verified configuration to deploy **IncidentDesk – Cloud Incident Management System** across:
+This guide provides the exact verified configuration to deploy **IncidentDesk – Cloud Incident Management System** as **two completely independent npm applications**:
 
-- **Backend API:** Render Web Service (`server/` via npm workspace root)
-- **Frontend SPA:** Vercel (`client/` built to `client/dist` via npm workspace root)
+- **Backend API (`server/`):** Render Web Service
+- **Frontend SPA (`client/`):** Vercel
 - **Database:** Existing MongoDB Atlas cluster (`incidentdesk_db`)
 - **Transactional Email:** Resend HTTPS REST API (`POST https://api.resend.com/emails`)
 
 ---
 
-## 1. Repository & Monorepo Architecture Notes
+## 1. Independent Application Architecture
 
-IncidentDesk uses a root npm workspace (`package.json` with `"workspaces": ["client", "server"]`) and a single root `package-lock.json`. Because both workspaces share the root lockfile, **both Render and Vercel use the repository root (`.`) as their Root Directory**, with scoped build and output settings.
+`client/` and `server/` each manage their own `package.json`, `package-lock.json`, `node_modules/`, ESLint config, and Prettier config with **no root `package.json`, no root npm workspaces, no root `package-lock.json`, no root `node_modules/`, and no root Prettier/ESLint configs**. Run all commands independently inside `client/` or `server/` (or via `npm --prefix client ...` / `npm --prefix server ...`).
 
 ---
 
@@ -19,14 +19,14 @@ IncidentDesk uses a root npm workspace (`package.json` with `"workspaces": ["cli
 
 ### Service Settings
 
-| Setting               | Exact Value                                     | Notes                                                                                                            |
-| --------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **Repository**        | `https://github.com/Atharvharde01/IncidentDesk` | Branch: `main`                                                                                                   |
-| **Root Directory**    | `.` _(leave blank / default)_                   | Required so `npm ci` reads root `package-lock.json`                                                              |
-| **Runtime**           | `Node` (`v22.x` LTS)                            | Native `fetch` is used for Resend HTTPS API                                                                      |
-| **Build Command**     | `npm ci --omit=dev --workspace=server`          | Verified: installs only server production dependencies (`0` prod vulnerabilities; excludes Vite/React/dev tools) |
-| **Start Command**     | `node server/src/server.js`                     | Runs Node directly so Render `SIGTERM` triggers graceful HTTP + MongoDB shutdown cleanly                         |
-| **Health Check Path** | `/api/health/ready`                             | Returns HTTP `200` only when Express is up **and** MongoDB Atlas `readyState === 1`; returns `503` otherwise     |
+| Setting               | Exact Value                                           | Notes                                                                                                       |
+| --------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Repository**        | `https://github.com/Atharvharde01/IncidentDesk`       | Branch: `main`                                                                                              |
+| **Root Directory**    | `server`                                              | Independent Node.js app with `server/package.json` and `server/package-lock.json`                           |
+| **Runtime**           | `Node` (`v22.x` LTS)                                  | Native `fetch` is used for Resend HTTPS API                                                                 |
+| **Build Command**     | `npm ci --omit=dev`                                   | Installs only production backend dependencies (`0` vulnerabilities; excludes dev/test/lint packages)        |
+| **Start Command**     | `node src/server.js`                                  | Runs Node directly so Render `SIGTERM` invokes graceful HTTP + MongoDB shutdown cleanly                     |
+| **Health Check Path** | `/api/health/ready`                                   | Returns HTTP `200` only when Express is up **and** MongoDB Atlas `readyState === 1`; returns `503` otherwise |
 
 ### Runtime & Reverse Proxy Behavior (`server/src/server.js` & `server/src/app.js`)
 
@@ -38,17 +38,17 @@ IncidentDesk uses a root npm workspace (`package.json` with `"workspaces": ["cli
 
 Configure these in **Render Dashboard → Service → Environment** (never commit secrets to Git):
 
-| Variable         | Example / Required Value                                                            | Notes                                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`       | `production`                                                                        | Enables production error masking, `combined` Morgan logs, and `trust proxy = 1`                                              |
-| `MONGODB_URI`    | `mongodb+srv://<user>:<pass>@<cluster>/incidentdesk_db?retryWrites=true&w=majority` | Existing Atlas database URI                                                                                                  |
-| `JWT_SECRET`     | `<cryptographically-random-hex-secret >= 32 chars>`                                 | Generate a fresh production secret (`node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`)              |
-| `JWT_EXPIRES_IN` | `1h`                                                                                | Matches approved 1-hour stateless Bearer JWT policy                                                                          |
-| `CLIENT_URL`     | `https://YOUR-VERCEL-PROJECT.vercel.app`                                            | Exact Vercel origin **without a trailing slash** (also normalized via `new URL(...).origin` in backend CORS and reset links) |
-| `RESEND_API_KEY` | `re_...`                                                                            | **Backend-only.** Never add to Vercel or frontend code                                                                       |
-| `MAIL_FROM`      | `IncidentDesk <no-reply@your-verified-domain.com>`                                  | Must be an authorized sender on a **verified Resend domain** for sending to arbitrary users                                  |
+| Variable         | Example / Required Value                                                                 | Notes                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`       | `production`                                                                             | Enables production error masking, `combined` Morgan logs, and `trust proxy = 1`                                |
+| `MONGODB_URI`    | `mongodb+srv://<user>:<pass>@<cluster>/incidentdesk_db?retryWrites=true&w=majority`      | Existing Atlas database URI                                                                                    |
+| `JWT_SECRET`     | `<cryptographically-random-hex-secret >= 32 chars>`                                      | Generate a fresh production secret (`node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`) |
+| `JWT_EXPIRES_IN` | `1h`                                                                                     | Matches approved 1-hour stateless Bearer JWT policy                                                            |
+| `CLIENT_URL`     | `https://YOUR-VERCEL-PROJECT.vercel.app`                                                 | Exact Vercel origin **without a trailing slash** (also normalized via `new URL(...).origin` in CORS & emails)  |
+| `RESEND_API_KEY` | `re_...`                                                                                 | **Backend-only.** Never add to Vercel or frontend code                                                         |
+| `MAIL_FROM`      | `IncidentDesk <no-reply@your-verified-domain.com>`                                       | Must be an authorized sender on a **verified Resend domain** for sending to arbitrary users                    |
 
-> Note: Render automatically injects `PORT`. You do not need to manually hardcode `PORT=5000` on Render.
+> Note: Render automatically injects `PORT`. Do not hardcode `PORT=5000` on Render.
 
 ---
 
@@ -67,14 +67,11 @@ Configured in [`server/src/app.js`](../server/src/app.js):
 
 ## 4. Frontend Deployment — Vercel
 
-Root [`vercel.json`](../vercel.json) is committed at the repository root and configures both build outputs and official SPA fallback rewrites:
+[`client/vercel.json`](../client/vercel.json) configures the official Vercel SPA fallback rewrite for React Router:
 
 ```json
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "npm ci",
-  "buildCommand": "npm run build",
-  "outputDirectory": "client/dist",
   "rewrites": [
     {
       "source": "/(.*)",
@@ -86,28 +83,28 @@ Root [`vercel.json`](../vercel.json) is committed at the repository root and con
 
 ### Vercel Project Settings
 
-| Setting              | Exact Value                                     | Notes                                                   |
-| -------------------- | ----------------------------------------------- | ------------------------------------------------------- |
-| **Repository**       | `https://github.com/Atharvharde01/IncidentDesk` | Branch: `main`                                          |
-| **Root Directory**   | `.` _(repository root — leave empty/default)_   | Matches root `vercel.json` and root `package-lock.json` |
-| **Framework Preset** | `Vite`                                          | Or `Other` (overridden cleanly by `vercel.json`)        |
-| **Install Command**  | `npm ci`                                        | Defined in root `vercel.json`                           |
-| **Build Command**    | `npm run build`                                 | Runs `npm run build --workspace=client` (`vite build`)  |
-| **Output Directory** | `client/dist`                                   | Static Vite bundle output                               |
+| Setting              | Exact Value                                     | Notes                                                                             |
+| -------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Repository**       | `https://github.com/Atharvharde01/IncidentDesk` | Branch: `main`                                                                    |
+| **Root Directory**   | `client`                                        | Independent React + Vite app with `client/package.json`, `client/package-lock.json`, and `client/vercel.json` |
+| **Framework Preset** | `Vite`                                          | Auto-detected inside `client/`                                                    |
+| **Install Command**  | `npm ci`                                        | Uses `client/package-lock.json`                                                   |
+| **Build Command**    | `npm run build`                                 | Runs `vite build` inside `client/`                                                |
+| **Output Directory** | `dist`                                          | Relative to `client/` (`client/dist`)                                             |
 
 ### Required Vercel Environment Variable
 
 Configure in **Vercel Dashboard → Project → Settings → Environment Variables** (Production & Preview):
 
-| Variable       | Exact Format                                   | Critical Check                                                                                                                                                              |
-| -------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variable       | Exact Format                                  | Critical Check                                                                                                                   |
+| -------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `VITE_API_URL` | `https://YOUR-RENDER-BACKEND.onrender.com/api` | **Must be named `VITE_API_URL` (NOT `VITE_API_BASE_URL`) and MUST include the `/api` suffix.** Trailing slashes are stripped automatically in `client/src/services/api.js`. |
 
 **Never** place `RESEND_API_KEY`, `MONGODB_URI`, or `JWT_SECRET` in Vercel environment variables.
 
-### SPA Direct Routes Supported by `vercel.json`
+### SPA Direct Routes Supported by `client/vercel.json`
 
-Vercel serves static bundle assets (`/assets/*`, `/favicon.svg`) directly from `client/dist` and rewrites all React Router paths to `/index.html` with HTTP `200` (preserving query parameters):
+Vercel serves static bundle assets (`/assets/*`, `/favicon.svg`) directly from `dist` and rewrites all React Router paths to `/index.html` with HTTP `200` (preserving query parameters):
 
 - `/login`
 - `/register`

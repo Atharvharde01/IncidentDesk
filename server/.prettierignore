@@ -1,5 +1,5 @@
 node_modules/
-dist/
-client/dist/
 coverage/
 package-lock.json
+.env
+.demo-credentials.txt

@@ -7,7 +7,12 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "seed:demo": "node scripts/seedDemoWorkspace.js",
+    "rotate:demo-passwords": "node scripts/rotateDemoPasswords.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -22,7 +27,11 @@
     "morgan": "^1.10.1"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.4.0",
     "nodemon": "^3.1.14",
+    "prettier": "^3.8.1",
     "supertest": "^7.2.2",
     "vitest": "^5.1.2"
   }
