@@ -27,26 +27,26 @@ IncidentDesk is being built incrementally across structured engineering mileston
 
 ## Current Development Status
 
-**Current Milestone:** Milestone 2 (M2) – Backend Architecture & MongoDB Integration (Completed).
+**Current Milestone:** Milestone 3 (M3) – Authentication & Security (Completed).
 
-### Implemented in M1 & M2
+### Implemented in M1, M2 & M3
 
 - React and Vite frontend workspace (`client/`) with React Router DOM, Bootstrap 5, Lucide React, and centralised Axios API client
 - Express.js ES Modules backend workspace (`server/`) with Helmet, CORS, Morgan, JSON parsing, 404 handler, and centralised error handling
-- Strict startup environment variable validation (`PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`) in `server/src/config/env.js`
+- Strict startup environment variable validation (`PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`) in `server/src/config/env.js`
 - MongoDB Atlas connection lifecycle (`connectDatabase`, `disconnectDatabase`, `getDatabaseReadiness`) in `server/src/config/database.js` targeting `incidentdesk_db`
 - Startup ordering (HTTP server starts only after MongoDB connects, cleaning up the DB connection if listener startup fails) and bounded graceful shutdown (`SIGINT`/`SIGTERM` stops HTTP traffic and always attempts MongoDB disconnection via `try/finally`)
 - Approved Mongoose schemas and non-redundant indexes for the two core collections: `User` (`users`) and `Incident` (`incidents`)
 - Liveness endpoint (`GET /api/health`) and live MongoDB readiness endpoint (`GET /api/health/ready`)
+- Authentication APIs (`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`) with `bcryptjs` (12 salt rounds, 72-byte UTF-8 cap), stateless `HS256` JWTs (`sub`, `iss`, `aud`, `exp`), `authenticate` middleware with MongoDB user verification, `express-validator` validation, and endpoint rate limiting (`10/hr` register, `10/15m` login)
 - Hardened Mongoose-aware centralised error handling (`ValidationError` 400, duplicate key `11000` 409, `CastError` 400, database connection errors 503, `AppError` status validation, and strict production masking of `5xx` errors, sensitive details, and stack traces)
 - Isolated frontend and backend test suites (Vitest, Supertest, React Testing Library, jsdom), ESLint, and Prettier
-- Architecture and database setup documentation (`docs/BACKEND_DESIGN.md`, `docs/M2_DATABASE_SETUP.md`)
+- Architecture, database setup, and authentication documentation (`docs/BACKEND_DESIGN.md`, `docs/M2_DATABASE_SETUP.md`, `docs/M3_AUTHENTICATION.md`)
 
 ### Planned (Not Yet Implemented)
 
-- User registration, login, bcrypt password hashing, and JWT authentication middleware (M3)
-- Incident CRUD APIs, input validation, rate limiting, user assignee lookup, and dashboard summary endpoints (M4)
-- Full React dashboard, incident creation/editing, and detail views (M5)
+- Incident CRUD APIs, incident validation, user assignee lookup, and dashboard summary endpoints (M4)
+- Full React authentication UI, dashboard, incident creation/editing, and detail views (M5)
 - Frontend API integration, search, multi-criteria filtering, and pagination (M6)
 - Expanded QA test coverage and cloud deployment (M7–M8)
 
@@ -82,14 +82,14 @@ This repository strictly uses **JavaScript only** (no TypeScript).
 
 ### Security
 
-| Technology                             | Role                                          | Status                             |
-| -------------------------------------- | --------------------------------------------- | ---------------------------------- |
-| Helmet (`8.3.1`)                       | HTTP security headers middleware              | Installed & implemented (M1)       |
-| CORS (`2.8.6`)                         | Environment-driven cross-origin configuration | Installed & implemented (M1)       |
-| Express Rate Limit (`8.7.6`)           | API rate limiting                             | Installed only (planned for M3–M4) |
-| Express Validator (`7.3.2`)            | Request payload validation                    | Installed only (planned for M3–M4) |
-| JSON Web Tokens (`jsonwebtoken@9.0.3`) | Stateless authentication tokens               | Installed only (planned for M3)    |
-| bcryptjs (`3.0.3`)                     | Password hashing                              | Installed only (planned for M3)    |
+| Technology                             | Role                                          | Status                       |
+| -------------------------------------- | --------------------------------------------- | ---------------------------- |
+| Helmet (`8.3.1`)                       | HTTP security headers middleware              | Installed & implemented (M1) |
+| CORS (`2.8.6`)                         | Environment-driven cross-origin configuration | Installed & implemented (M1) |
+| Express Rate Limit (`8.7.6`)           | Endpoint rate limiting (register & login)     | Installed & implemented (M3) |
+| Express Validator (`7.3.2`)            | Request payload validation                    | Installed & implemented (M3) |
+| JSON Web Tokens (`jsonwebtoken@9.0.3`) | Stateless `HS256` access tokens               | Installed & implemented (M3) |
+| bcryptjs (`3.0.3`)                     | Password hashing (12 salt rounds)             | Installed & implemented (M3) |
 
 ### Testing and Quality
 
@@ -153,23 +153,31 @@ IncidentDesk/
 │   │   │   ├── database.js
 │   │   │   └── env.js
 │   │   ├── controllers/
+│   │   │   ├── authController.js
 │   │   │   └── healthController.js
 │   │   ├── middleware/
+│   │   │   ├── authenticate.js
 │   │   │   ├── errorHandler.js
-│   │   │   └── notFoundHandler.js
+│   │   │   ├── notFoundHandler.js
+│   │   │   └── validateRequest.js
 │   │   ├── models/
 │   │   │   ├── Incident.js
 │   │   │   └── User.js
 │   │   ├── routes/
+│   │   │   ├── authRoutes.js
 │   │   │   ├── healthRoutes.js
 │   │   │   └── index.js
 │   │   ├── services/
+│   │   │   └── authService.js
 │   │   ├── utils/
-│   │   │   └── AppError.js
+│   │   │   ├── AppError.js
+│   │   │   └── generateToken.js
 │   │   ├── validators/
+│   │   │   └── authValidators.js
 │   │   ├── app.js
 │   │   └── server.js
 │   ├── tests/
+│   │   ├── auth.test.js
 │   │   ├── database.test.js
 │   │   ├── env.test.js
 │   │   ├── errorHandler.test.js
@@ -181,7 +189,8 @@ IncidentDesk/
 ├── docs/
 │   ├── BACKEND_DESIGN.md
 │   ├── CODEZERO_USAGE.md
-│   └── M2_DATABASE_SETUP.md
+│   ├── M2_DATABASE_SETUP.md
+│   └── M3_AUTHENTICATION.md
 ├── .gitignore
 ├── .prettierignore
 ├── .prettierrc
@@ -209,23 +218,23 @@ flowchart TD
 
 ## Features
 
-### Implemented Features (M1–M2)
+### Implemented Features (M1–M3)
 
 - Organised npm workspace foundation for `client` and `server`
 - Express REST server with Helmet, environment-based CORS, Morgan logging, and JSON body parsing
-- Strict startup environment validation (`PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`)
+- Strict startup environment validation (`PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`)
 - MongoDB Atlas connection lifecycle with duplicate-connection prevention, sanitized error logging, and graceful `SIGINT`/`SIGTERM` shutdown
 - Mongoose `User` and `Incident` schemas with field constraints, enums, references, timestamps, and compound query indexes
 - `GET /api/health` (liveness) and `GET /api/health/ready` (MongoDB readiness) endpoints
-- Mongoose-aware centralised error handling (`ValidationError`, duplicate key `11000`, `CastError`, connection errors) and 404 handler
+- Authentication & security system (`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`) with `bcryptjs` (12 salt rounds), stateless `HS256` JWT access tokens, `authenticate` middleware, `express-validator` validation, and dedicated registration/login rate limiters
+- Mongoose-aware centralised error handling (`ValidationError`, duplicate key `11000`, `CastError`, connection errors, production 5xx masking) and 404 handler
 - React + Vite foundation UI with Bootstrap 5 layout shell, Lucide icons, React Router DOM routes, and centralised Axios client
 - Automated isolated test suites, ESLint, and Prettier verification
 
-### Upcoming Features (M3–M8)
+### Upcoming Features (M4–M8)
 
-- User registration, login, hashed credentials (`bcryptjs`), and JWT authentication middleware (M3)
-- Full Incident CRUD APIs, input validation (`express-validator`), rate limiting (`express-rate-limit`), assignee listing, and dashboard aggregation endpoints (M4)
-- React incident dashboard, creation/editing forms, and detail views (M5)
+- Full Incident CRUD APIs, incident validation, assignee listing, and dashboard aggregation endpoints (M4)
+- React authentication screens, incident dashboard, creation/editing forms, and detail views (M5)
 - End-to-end API integration, search, multi-criteria filtering, and pagination (M6)
 - Expanded unit/integration test coverage and cloud deployment (M7–M8)
 
@@ -274,7 +283,8 @@ Create local `.env` files by copying the provided `.env.example` templates. Do n
   NODE_ENV=development
   CLIENT_URL=http://localhost:5173
   MONGODB_URI=mongodb+srv://<username>:<password>@<cluster-url>/incidentdesk_db?retryWrites=true&w=majority
-  JWT_SECRET=
+  JWT_SECRET=<generate-at-least-32-char-random-secret>
+  JWT_EXPIRES_IN=1h
   ```
 
 - **Frontend (`client/.env`):** copy `client/.env.example` to `client/.env`:
@@ -390,6 +400,16 @@ Windows PowerShell: `npm.cmd run format` and `npm.cmd run format:check`.
 }
 ```
 
+### Authentication Endpoints (M3)
+
+| Method | Endpoint             | Auth                        | Purpose                                                                    |
+| ------ | -------------------- | --------------------------- | -------------------------------------------------------------------------- |
+| `POST` | `/api/auth/register` | Public (10 req/hr/IP)       | Register a user, hash password (12 bcrypt rounds), and return a Bearer JWT |
+| `POST` | `/api/auth/login`    | Public (10 req/15m/IP)      | Verify credentials and return a Bearer JWT                                 |
+| `GET`  | `/api/auth/me`       | Required (`Bearer <token>`) | Retrieve the sanitized current user (`id`, `name`, `email`)                |
+
+See [`docs/M3_AUTHENTICATION.md`](docs/M3_AUTHENTICATION.md) for complete request/response contracts and error codes.
+
 ### Unknown Routes
 
 - **Response:** `HTTP 404 Not Found`
@@ -410,11 +430,12 @@ IncidentDesk uses **Vitest** across both workspaces so tests run consistently vi
 - **Frontend (`client/`):** Configured in `client/vite.config.js` with `jsdom`, `@testing-library/react`, `@testing-library/jest-dom`, and `@testing-library/user-event` (`client/src/test/setup.js`).
 - **Backend (`server/`):** Configured in `server/vitest.config.js` with Node environment and `supertest` against the exported Express `app` instance.
 
-### Actual M2 Test Coverage
+### Actual M3 Test Coverage
 
 - **Frontend (`client/src/App.test.jsx`):** 1 passed — verifies `App` renders the IncidentDesk home page heading and API health check trigger.
-- **Backend (`server/tests/`):** 48 passed across 5 test files:
-  - `env.test.js` (8 tests) — `PORT`, `NODE_ENV`, `CLIENT_URL`, and `MONGODB_URI` validation and safe error messaging.
+- **Backend (`server/tests/`):** 77 passed across 6 isolated test files:
+  - `auth.test.js` (27 tests) — consistent 8-char / 72-byte UTF-8 registration and login password validation (including exact 72-byte and multibyte overflow cases), email normalization, 12-round bcrypt hashing, duplicate and concurrent `E11000` conflict handling, login (`select('+passwordHash')` + identical generic 401), negative JWT verification (missing/malformed/invalid-sig/wrong-issuer/wrong-audience/wrong-algorithm `HS512` & `none`/expired/tampered/invalid-or-missing-sub/deleted-user), `GET /api/auth/me` database outage (`503`), and registration/login `429` rate limiting.
+  - `env.test.js` (10 tests) — `PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`, `JWT_SECRET` (>= 32 chars, never leaked), and `JWT_EXPIRES_IN` validation.
   - `database.test.js` (14 tests) — MongoDB connection handling, default `incidentdesk_db` selection, duplicate and concurrent connection deduplication, retry after failure, sanitized error redaction, disconnection, failed-connection startup abort, listener-failure DB cleanup, normal/failing/timed-out graceful shutdown, and multi-signal deduplication.
   - `models.test.js` (11 tests) — `User` and `Incident` schema constraints, defaults, `passwordHash` exclusion, unique email index, enum validation (`severity`, `status`, `environment`), required `createdBy`, optional `assignedTo`, and non-redundant compound indexes.
   - `health.test.js` (4 tests) — `GET /api/health`, `GET /api/health/ready` (`200` connected / `503` disconnected), and `404` routing.
@@ -424,19 +445,21 @@ IncidentDesk uses **Vitest** across both workspaces so tests run consistently vi
 
 ## CodeZero Integration
 
-CodeZero (VS Code Extension using GitHub Copilot / `Code-Zero` agent in read-only `Ask First` mode) has been used for two read-only review activities:
+CodeZero (VS Code Extension using GitHub Copilot / `Code-Zero` agent in read-only `Ask First` mode) has been used for three read-only review activities:
 
 - **Activity 1 – Architecture Understanding (M1):** Analysed the M1 workspace architecture, dependencies, and testing setup to guide the M2 database design.
+- **Activity 2 – Backend Development (M3):** Reviewed the M3 authentication architecture, registration/login flows, bcrypt hashing, JWT security, middleware, rate limiting, and tests; confirmed no authentication bypass and surfaced login 72-byte validation, negative JWT/DB-outage test gaps, and Atlas unique-index verification items that were independently resolved prior to M3 release.
 - **Activity 3 – Database Integration (M2):** Reviewed the M2 MongoDB connection lifecycle, Mongoose schemas, indexes, health endpoints, error handling, and test coverage, surfacing production error-disclosure, graceful shutdown cleanup, and concurrency test gaps that were independently verified and resolved before closing M2.
 
-CodeZero did not modify repository files or MongoDB data during either activity. Full records and independent verification are maintained in [`docs/CODEZERO_USAGE.md`](docs/CODEZERO_USAGE.md).
+CodeZero did not modify repository files or MongoDB data during any activity. Full records and independent verification are maintained in [`docs/CODEZERO_USAGE.md`](docs/CODEZERO_USAGE.md).
 
 ---
 
 ## Documentation Index
 
-- [`docs/BACKEND_DESIGN.md`](docs/BACKEND_DESIGN.md) — Approved backend architecture, schemas, indexes, lifecycle, and M3–M4 API contracts
+- [`docs/BACKEND_DESIGN.md`](docs/BACKEND_DESIGN.md) — Approved backend architecture, schemas, indexes, lifecycle, and M4 API contracts
 - [`docs/M2_DATABASE_SETUP.md`](docs/M2_DATABASE_SETUP.md) — MongoDB Atlas setup, environment variables, and troubleshooting guide
+- [`docs/M3_AUTHENTICATION.md`](docs/M3_AUTHENTICATION.md) — Authentication architecture, JWT/bcrypt security details, rate limits, and API contracts
 - [`docs/CODEZERO_USAGE.md`](docs/CODEZERO_USAGE.md) — Genuine CodeZero usage log and verification record
 
 ---
@@ -448,7 +471,7 @@ CodeZero did not modify repository files or MongoDB data during either activity.
 | **M0**    | Architecture and planning                       | Completed |
 | **M1**    | Project foundation                              | Completed |
 | **M2**    | Backend architecture and MongoDB integration    | Completed |
-| **M3**    | Authentication and security                     | Upcoming  |
+| **M3**    | Authentication and security                     | Completed |
 | **M4**    | Incident management APIs                        | Upcoming  |
 | **M5**    | Frontend development                            | Upcoming  |
 | **M6**    | API integration, dashboard, and filtering       | Upcoming  |
@@ -461,9 +484,10 @@ CodeZero did not modify repository files or MongoDB data during either activity.
 ## Security
 
 - **Secrets Management:** Real `.env` files, database URIs, JWT secrets, and credentials must never be committed. `.gitignore` excludes `.env` and `.env.*` across root, `client/`, and `server/`.
-- **Safe Logging & Errors:** Environment validation and database connection helpers redact MongoDB URIs; production error responses suppress stack traces and internal 500 error details.
-- **Transport & App Hardening:** Helmet security headers and environment-scoped CORS (`CLIENT_URL`) are active; `User.passwordHash` uses `select: false` and is stripped from serialized JSON.
-- **Upcoming Security Controls (M3–M4):** Password hashing (`bcryptjs`), JWT verification middleware, route-level input validation (`express-validator`), and rate limiting (`express-rate-limit`).
+- **Safe Logging & Errors:** Environment validation and database connection helpers redact MongoDB URIs and never log `JWT_SECRET` or access tokens; production error responses suppress stack traces, sensitive details, and internal 500 error messages.
+- **Authentication & Transport Hardening:** Helmet security headers, environment-scoped CORS (`CLIENT_URL`), `bcryptjs` (12 salt rounds, consistent 8-char / 72-byte UTF-8 validation on registration and login), `HS256` JWT verification with live MongoDB user lookup (`503` on DB outage), `express-validator` validation, and endpoint rate limiting (`10/hr` register, `10/15m` login) are active.
+- **Accepted MVP Trade-offs & Deferred Deployment Hardening:** Registration returns `409` on existing emails for clear UX (mitigated by rate limiting; documented in [`docs/M3_AUTHENTICATION.md`](docs/M3_AUTHENTICATION.md)), stateless `1h` JWTs are non-revocable before expiry, and `express-rate-limit` uses process-local `MemoryStore` (resets on restart, single-instance scope). Express `trust proxy` configuration and multi-instance store options are deferred to M8 deployment.
+- **Upcoming Security Controls (M4):** Incident payload/ObjectId validation and service-layer integrity/authorisation rules.
 
 ---
 

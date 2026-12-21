@@ -6,6 +6,8 @@ const validEnv = {
   NODE_ENV: 'development',
   CLIENT_URL: 'http://localhost:5173',
   MONGODB_URI: 'mongodb+srv://user:pass@cluster0.example.mongodb.net/incidentdesk_db',
+  JWT_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  JWT_EXPIRES_IN: '1h',
 };
 
 describe('Environment Configuration Validation', () => {
@@ -17,6 +19,9 @@ describe('Environment Configuration Validation', () => {
       nodeEnv: 'development',
       clientUrl: 'http://localhost:5173',
       mongodbUri: validEnv.MONGODB_URI,
+      jwtSecret: validEnv.JWT_SECRET,
+      jwtExpiresIn: '1h',
+      jwtExpiresInSeconds: 3600,
     });
   });
 
@@ -76,5 +81,42 @@ describe('Environment Configuration Validation', () => {
     expect(() => validateEnv({ ...validEnv, CLIENT_URL: 'not-a-url' })).toThrow(
       /CLIENT_URL must be a valid URL/
     );
+  });
+
+  it('requires JWT_SECRET with at least 32 characters and never leaks its value', () => {
+    expect(() => validateEnv({ ...validEnv, JWT_SECRET: '' })).toThrow(/JWT_SECRET is required/);
+    expect(() =>
+      validateEnv({ ...validEnv, JWT_SECRET: '<generate-at-least-32-char-random-secret>' })
+    ).toThrow(/JWT_SECRET contains unreplaced placeholder/);
+
+    const shortSecret = 'too-short-secret-value';
+    let caught;
+    try {
+      validateEnv({ ...validEnv, JWT_SECRET: shortSecret });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeDefined();
+    expect(caught.message).toMatch(/at least 32 characters/);
+    expect(caught.message).not.toContain(shortSecret);
+  });
+
+  it('defaults JWT_EXPIRES_IN to 1h when omitted and validates duration formats', () => {
+    const withoutExpiry = { ...validEnv };
+    delete withoutExpiry.JWT_EXPIRES_IN;
+    const defaultConfig = validateEnv(withoutExpiry);
+
+    expect(defaultConfig.jwtExpiresIn).toBe('1h');
+    expect(defaultConfig.jwtExpiresInSeconds).toBe(3600);
+
+    expect(validateEnv({ ...validEnv, JWT_EXPIRES_IN: '15m' }).jwtExpiresInSeconds).toBe(900);
+    expect(validateEnv({ ...validEnv, JWT_EXPIRES_IN: '1d' }).jwtExpiresInSeconds).toBe(86400);
+
+    for (const invalidExpiry of ['0', '-1h', 'never', '30d', 'abc', '1.5h']) {
+      expect(() => validateEnv({ ...validEnv, JWT_EXPIRES_IN: invalidExpiry })).toThrow(
+        /JWT_EXPIRES_IN must be a valid positive duration/
+      );
+    }
   });
 });

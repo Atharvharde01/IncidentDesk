@@ -2,7 +2,7 @@
 
 > **Stack:** Node.js, Express.js (JavaScript ES Modules), MongoDB Atlas, Mongoose
 > **Architecture Style:** Modular, layered Express REST API (JavaScript-only MERN stack)
-> **Scope Status:** Database foundation, models, lifecycle, readiness checks, and centralised error handling implemented in **Milestone 2 (M2)**. Authentication (M3) and Incident/User/Dashboard APIs (M4) are specified below as frozen backend contracts.
+> **Scope Status:** Database foundation, models, lifecycle, readiness checks, and centralised error handling implemented in **Milestone 2 (M2)**. Authentication & Security implemented in **Milestone 3 (M3)**. Incident/User/Dashboard APIs (**M4**) remain specified below as frozen backend contracts.
 
 ---
 
@@ -113,9 +113,9 @@ Indexes are designed to support expected query patterns while avoiding redundant
 
 ### `users` Collection
 
-| Index          | Options            | Purpose                                             |
-| -------------- | ------------------ | --------------------------------------------------- |
-| `{ email: 1 }` | `{ unique: true }` | Enforces unique emails and accelerates login lookup |
+| Index          | Options            | Purpose                                                                                                                                                                                       |
+| -------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ email: 1 }` | `{ unique: true }` | Enforces unique emails and accelerates login lookup _(verified present as `email_1` on live Atlas `incidentdesk_db.users` via read-only check; built via Mongoose default `autoIndex: true`)_ |
 
 ### `incidents` Collection
 
@@ -132,16 +132,17 @@ Indexes are designed to support expected query patterns while avoiding redundant
 
 ---
 
-## 6. Authentication Design (Planned for M3)
+## 6. Authentication Design (Implemented in M3)
 
-Milestone 3 will introduce stateless JWT authentication without unnecessary role hierarchies or refresh-token tables:
+Milestone 3 implements stateless `HS256` JWT authentication against the existing `users` collection without refresh-token tables or role hierarchies (see [`docs/M3_AUTHENTICATION.md`](M3_AUTHENTICATION.md) for full details):
 
-- **Endpoints:**
-  - `POST /api/auth/register` — Validate input (`express-validator`), reject duplicate emails (HTTP 409), hash password with `bcryptjs`, persist `User` (`passwordHash`), return user profile and signed JWT.
-  - `POST /api/auth/login` — Look up user by lowercase email with `.select('+passwordHash')`, verify password via `bcryptjs.compare`, return user profile and signed JWT.
-  - `GET /api/auth/me` — Protected endpoint returning the currently authenticated user profile.
-- **Middleware (`server/src/middleware/authenticate.js`):** Extracts `Authorization: Bearer <token>`, verifies signature with `JWT_SECRET`, attaches authenticated user metadata to `req.user`, and rejects invalid/missing tokens with HTTP 401.
-- **Rate Limiting:** Apply `express-rate-limit` to authentication routes to mitigate brute-force attempts.
+- **Endpoints (`/api/auth`):**
+  - `POST /api/auth/register` — Rate limited (10 req/hour/IP), validates `name`, `email`, and `password` (`express-validator`, 8 chars min, 72 UTF-8 bytes max), hashes password with `bcryptjs` (12 rounds), handles duplicate emails and concurrent `E11000` conflicts with HTTP 409 (accepted low-severity enumeration trade-off documented in `docs/M3_AUTHENTICATION.md`), persists `User`, and returns `{ user, accessToken, tokenType: 'Bearer', expiresIn }`.
+  - `POST /api/auth/login` — Rate limited (10 req/15 min/IP), enforces the same email and 8-char / 72-byte UTF-8 password validation policy as registration, looks up user by normalized lowercase email with `.select('+passwordHash')`, verifies password via `bcryptjs.compare` (with dummy hash comparison on unknown emails), returns identical generic HTTP 401 on invalid credentials, and returns `{ user, accessToken, tokenType: 'Bearer', expiresIn }` on success.
+  - `GET /api/auth/me` — Protected by `authenticate` middleware; returns `{ success: true, data: { user: { id, name, email } } }` (returning HTTP `503` if MongoDB is unavailable rather than misclassifying DB outages as `401`).
+- **Middleware (`server/src/middleware/authenticate.js`):** Extracts `Authorization: Bearer <token>`, enforces `HS256`, `iss`, `aud`, and `exp`, validates canonical 24-hex ObjectId `sub`, confirms the user still exists in MongoDB, attaches sanitized `req.user`, and returns HTTP 401 on authentication failure.
+- **Token Utility (`server/src/utils/generateToken.js`):** Signs minimal-claim JWTs (`sub`, `iss`, `aud`, `iat`, `exp`) using `JWT_SECRET` (>= 32 chars validated at startup in `server/src/config/env.js`) and `JWT_EXPIRES_IN` (`1h` default; stateless non-revocable MVP tokens).
+- **Rate Limiting & M8 Deployment Note:** Uses process-local `MemoryStore` (resets on restart, not shared across instances); Express `trust proxy` is intentionally deferred to M8 deployment configuration.
 
 ---
 
@@ -213,18 +214,18 @@ JSON Response (or 404 / Centralised Error Handler)
 
 - **HTTP Hardening:** `helmet` sets defensive headers; `cors` restricts cross-origin access to `CLIENT_URL`.
 - **Credential Hygiene:** Secrets live strictly in ignored `.env` files (`server/.env`, `client/.env`). Validation and database connection logs never echo `MONGODB_URI` or passwords; driver error messages are sanitized to redact connection URIs.
-- **Password Protection:** `User.passwordHash` uses `select: false` and is stripped from serialized JSON responses; M3 will enforce `bcryptjs` hashing.
+- **Password & Token Security (Implemented in M3):** `User.passwordHash` uses `select: false`, is stripped from serialized JSON, and is hashed with `bcryptjs` (12 salt rounds, 72 UTF-8 byte cap). `HS256` JWTs include minimal registered claims (`sub`, `iss`, `aud`, `exp`), are verified by `authenticate.js` with live MongoDB user lookup, and are paired with `express-validator` input validation and `express-rate-limit` throttling on `/api/auth/register` and `/api/auth/login`.
 - **Safe Error Responses (`server/src/middleware/errorHandler.js` & `server/src/utils/AppError.js`):**
   - `AppError` validates HTTP status codes as integers in `400`–`599` and marks only `4xx` errors as operational client errors (`isOperational = statusCode < 500`).
   - Maps Mongoose `ValidationError` (`400`), MongoDB duplicate key `11000` (`409`), Mongoose `CastError` (`400`), malformed JSON syntax errors (`400`), and database connection errors (`503`) to consistent JSON responses.
   - In `production`, all `5xx` errors (including any `5xx` `AppError`) return a generic `'Internal Server Error'` message, non-operational `4xx` errors return a generic client error message, and sensitive `details` and stack traces are never exposed. Detailed diagnostics remain available in `development`.
-- **Upcoming Controls (M3–M4):** JWT verification middleware, `express-validator` input/ObjectId validation, and `express-rate-limit` throttling.
+- **Upcoming Controls (M4):** Incident payload/ObjectId validation (`express-validator`) and incident service-layer integrity/authorisation rules.
 
 ---
 
 ## 10. Database Configuration & Server Lifecycle
 
-- **Environment Validation (`server/src/config/env.js`):** `validateEnv()` validates `PORT`, `NODE_ENV`, `CLIENT_URL`, and `MONGODB_URI` before any network connection is attempted.
+- **Environment Validation (`server/src/config/env.js`):** `validateEnv()` validates `PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`, `JWT_SECRET` (>= 32 chars), and `JWT_EXPIRES_IN` before any network connection is attempted.
 - **Database Module (`server/src/config/database.js`):**
   - `connectDatabase()` connects via Mongoose `async/await`, guards against duplicate connections (`readyState === 1` or in-flight promise), registers connection listeners (`connected`, `error`, `disconnected`) once, and defaults `dbName` to `incidentdesk_db` when the URI omits a database path.
   - `disconnectDatabase()` idempotently closes the active Mongoose connection.

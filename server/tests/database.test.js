@@ -16,6 +16,8 @@ const VALID_TEST_ENV = {
   NODE_ENV: 'test',
   CLIENT_URL: 'http://localhost:5173',
   MONGODB_URI: 'mongodb+srv://user:pass@cluster0.example.mongodb.net/incidentdesk_db',
+  JWT_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  JWT_EXPIRES_IN: '1h',
 };
 
 describe('MongoDB Connection & Concurrency', () => {
