@@ -5,6 +5,7 @@ import { connectDatabase, disconnectDatabase } from './config/database.js';
 import app from './app.js';
 
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10000;
+export const DEFAULT_HOST = '0.0.0.0';
 
 const sanitizeErrorMessage = (message) => {
   if (typeof message !== 'string') {
@@ -116,6 +117,7 @@ export const shutdownServer = async (
 export const startServer = async ({
   appInstance = app,
   rawEnv = process.env,
+  host = rawEnv.HOST || DEFAULT_HOST,
   connectDb = connectDatabase,
   disconnectDb = disconnectDatabase,
   shutdownTimeoutMs = DEFAULT_SHUTDOWN_TIMEOUT_MS,
@@ -130,7 +132,7 @@ export const startServer = async ({
   try {
     server = await new Promise((resolve, reject) => {
       try {
-        const httpServer = appInstance.listen(config.port, () => {
+        const httpServer = appInstance.listen(config.port, host, () => {
           queueMicrotask(() => resolve(httpServer));
         });
         httpServer.once('error', reject);
@@ -152,7 +154,9 @@ export const startServer = async ({
   }
 
   if (config.nodeEnv !== 'test') {
-    console.log(`IncidentDesk API server running in ${config.nodeEnv} mode on port ${config.port}`);
+    console.log(
+      `IncidentDesk API server running in ${config.nodeEnv} mode on ${host}:${config.port}`
+    );
   }
 
   let shutdownPromise = null;

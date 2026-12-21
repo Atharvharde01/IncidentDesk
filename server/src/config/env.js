@@ -14,11 +14,14 @@ export const VALID_NODE_ENVS = Object.freeze(['development', 'test', 'production
 export const MIN_JWT_SECRET_LENGTH = 32;
 export const DEFAULT_JWT_EXPIRES_IN = '1h';
 export const MAX_JWT_EXPIRES_IN_SECONDS = 86400;
+export const DEFAULT_PRODUCTION_TRUST_PROXY_HOPS = 1;
+export const MAX_TRUST_PROXY_HOPS = 5;
 
 const MONGO_PROTOCOLS = ['mongodb:', 'mongodb+srv:'];
 const DURATION_REGEX = /^(\d+)([smhd]?)$/;
-const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DISPLAY_EMAIL_REGEX = /^.+<\s*[^\s@]+@[^\s@]+\.[^\s@]+\s*>$/;
+const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const DISPLAY_EMAIL_REGEX = /^[^<>]+<\s*[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+\s*>$/;
+const RESEND_API_KEY_REGEX = /^re_[A-Za-z0-9_-]{8,}$/;
 const PLACEHOLDER_REGEX = /<[^>]+>/;
 const UNIT_SECONDS = Object.freeze({
   '': 1,
@@ -31,30 +34,48 @@ const UNIT_SECONDS = Object.freeze({
 const isValidMailFrom = (value) =>
   SIMPLE_EMAIL_REGEX.test(value) || DISPLAY_EMAIL_REGEX.test(value);
 
-export const getSmtpConfig = (rawEnv = process.env) => {
-  const host = typeof rawEnv.SMTP_HOST === 'string' ? rawEnv.SMTP_HOST.trim() : '';
-  const rawPort = rawEnv.SMTP_PORT !== undefined ? String(rawEnv.SMTP_PORT).trim() : '';
-  const rawSecure =
-    typeof rawEnv.SMTP_SECURE === 'string' ? rawEnv.SMTP_SECURE.trim().toLowerCase() : '';
-  const user = typeof rawEnv.SMTP_USER === 'string' ? rawEnv.SMTP_USER.trim() : '';
-  const pass = typeof rawEnv.SMTP_PASS === 'string' ? rawEnv.SMTP_PASS : '';
+export const normalizeOrigin = (rawUrl) => {
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+};
+
+export const resolveTrustProxyHops = (rawEnv = process.env) => {
+  const rawValue = rawEnv.TRUST_PROXY_HOPS;
+  if (rawValue !== undefined && String(rawValue).trim() !== '') {
+    const parsed = Number(String(rawValue).trim());
+    if (Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_TRUST_PROXY_HOPS) {
+      return parsed;
+    }
+    return null;
+  }
+
+  const nodeEnv = typeof rawEnv.NODE_ENV === 'string' ? rawEnv.NODE_ENV.trim() : '';
+  return nodeEnv === 'production' ? DEFAULT_PRODUCTION_TRUST_PROXY_HOPS : 0;
+};
+
+export const getMailConfig = (rawEnv = process.env) => {
+  const resendApiKey =
+    typeof rawEnv.RESEND_API_KEY === 'string' ? rawEnv.RESEND_API_KEY.trim() : '';
   const from = typeof rawEnv.MAIL_FROM === 'string' ? rawEnv.MAIL_FROM.trim() : '';
 
-  const anyConfigured = Boolean(host || user || pass.trim() || from);
-
-  const port = rawPort ? Number(rawPort) : 587;
-  const secure = rawSecure === '' ? port === 465 : rawSecure === 'true';
+  const anyConfigured = Boolean(resendApiKey || from);
 
   return {
-    configured: Boolean(host && from),
+    provider: 'resend',
+    configured: Boolean(resendApiKey && from),
     anyConfigured,
-    host,
-    port,
-    rawPort,
-    secure,
-    rawSecure,
-    user,
-    pass,
+    resendApiKey,
     from,
   };
 };
@@ -104,18 +125,26 @@ export const validateEnv = (rawEnv = process.env) => {
     errors.push(`NODE_ENV must be one of: ${VALID_NODE_ENVS.join(', ')}`);
   }
 
-  const clientUrl = typeof rawEnv.CLIENT_URL === 'string' ? rawEnv.CLIENT_URL.trim() : '';
-  if (!clientUrl) {
+  const rawClientUrl = typeof rawEnv.CLIENT_URL === 'string' ? rawEnv.CLIENT_URL.trim() : '';
+  let clientUrl = rawClientUrl;
+  if (!rawClientUrl) {
     errors.push('CLIENT_URL is required');
   } else {
     try {
-      const parsedClientUrl = new URL(clientUrl);
+      const parsedClientUrl = new URL(rawClientUrl);
       if (!['http:', 'https:'].includes(parsedClientUrl.protocol)) {
         errors.push('CLIENT_URL must use http:// or https://');
+      } else {
+        clientUrl = parsedClientUrl.origin;
       }
     } catch {
       errors.push('CLIENT_URL must be a valid URL');
     }
+  }
+
+  const trustProxyHops = resolveTrustProxyHops(rawEnv);
+  if (trustProxyHops === null) {
+    errors.push(`TRUST_PROXY_HOPS must be a valid integer between 0 and ${MAX_TRUST_PROXY_HOPS}`);
   }
 
   const mongodbUri = typeof rawEnv.MONGODB_URI === 'string' ? rawEnv.MONGODB_URI.trim() : '';
@@ -154,41 +183,19 @@ export const validateEnv = (rawEnv = process.env) => {
     );
   }
 
-  const smtp = getSmtpConfig(rawEnv);
-  if (smtp.anyConfigured) {
-    if (!smtp.host) {
-      errors.push('SMTP_HOST is required when SMTP email configuration is provided');
-    } else if (PLACEHOLDER_REGEX.test(smtp.host)) {
-      errors.push('SMTP_HOST contains unreplaced placeholder values');
+  const mail = getMailConfig(rawEnv);
+  if (mail.anyConfigured) {
+    if (!mail.resendApiKey) {
+      errors.push('RESEND_API_KEY is required when email delivery configuration is provided');
+    } else if (PLACEHOLDER_REGEX.test(mail.resendApiKey)) {
+      errors.push('RESEND_API_KEY contains unreplaced placeholder values');
+    } else if (!RESEND_API_KEY_REGEX.test(mail.resendApiKey)) {
+      errors.push('RESEND_API_KEY must be a valid Resend API key');
     }
 
-    if (
-      smtp.rawPort !== '' &&
-      (!Number.isInteger(smtp.port) || smtp.port < 1 || smtp.port > 65535)
-    ) {
-      errors.push('SMTP_PORT must be a valid integer between 1 and 65535');
-    }
-
-    if (smtp.rawSecure !== '' && smtp.rawSecure !== 'true' && smtp.rawSecure !== 'false') {
-      errors.push('SMTP_SECURE must be either true or false');
-    }
-
-    const hasUser = Boolean(smtp.user);
-    const hasPass = Boolean(smtp.pass.trim());
-    if (hasUser !== hasPass) {
-      errors.push('SMTP_USER and SMTP_PASS must both be provided together');
-    } else {
-      if (hasUser && PLACEHOLDER_REGEX.test(smtp.user)) {
-        errors.push('SMTP_USER contains unreplaced placeholder values');
-      }
-      if (hasPass && PLACEHOLDER_REGEX.test(smtp.pass)) {
-        errors.push('SMTP_PASS contains unreplaced placeholder values');
-      }
-    }
-
-    if (!smtp.from) {
-      errors.push('MAIL_FROM is required when SMTP email configuration is provided');
-    } else if (!isValidMailFrom(smtp.from)) {
+    if (!mail.from) {
+      errors.push('MAIL_FROM is required when email delivery configuration is provided');
+    } else if (!isValidMailFrom(mail.from)) {
       errors.push('MAIL_FROM must be a valid email address');
     }
   }
@@ -201,6 +208,7 @@ export const validateEnv = (rawEnv = process.env) => {
     port,
     nodeEnv,
     clientUrl,
+    trustProxyHops,
     mongodbUri,
     jwtSecret,
     jwtExpiresIn: rawJwtExpiresIn,
@@ -211,7 +219,8 @@ export const validateEnv = (rawEnv = process.env) => {
 const env = {
   port: Number(process.env.PORT) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
-  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  clientUrl: normalizeOrigin(process.env.CLIENT_URL) || 'http://localhost:5173',
+  trustProxyHops: resolveTrustProxyHops(process.env) ?? 0,
   mongodbUri: process.env.MONGODB_URI || '',
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || DEFAULT_JWT_EXPIRES_IN,

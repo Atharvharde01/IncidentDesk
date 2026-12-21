@@ -1,6 +1,6 @@
 # Milestone 6 – Full-Stack Integration & Password Recovery
 
-This document records the complete frontend-to-backend integration, JWT session management, **Forgot Password** and **Reset Password** security architecture, SMTP email delivery setup, rate limiting, and verification details implemented in **Milestone 6 (M6)** of **IncidentDesk – Cloud Incident Management System**.
+This document records the complete frontend-to-backend integration, JWT session management, **Forgot Password** and **Reset Password** security architecture, Resend HTTP email delivery setup, rate limiting, and verification details implemented in **Milestone 6 (M6)** of **IncidentDesk – Cloud Incident Management System**.
 
 ---
 
@@ -50,9 +50,9 @@ Because M3 uses stateless 1-hour Bearer JWTs without refresh tokens or cookie se
   2. Looks up the user in the existing `users` collection and generates 32 cryptographically random bytes (`crypto.randomBytes(32).toString('hex')` — 64 hex chars) + SHA-256 digest.
   3. If found, stores only `passwordResetTokenHash` and `passwordResetExpiresAt` (`now + 15 minutes`) on the `User` document, immediately overwriting/invalidating any previously issued reset token.
   4. Constructs the reset link strictly from the configured `CLIENT_URL` environment variable (never trusting a request `Host` header).
-  5. Delivers a branded HTML + plain-text email (`Reset your IncidentDesk password`) via `server/src/services/mailService.js`.
-  6. If mail delivery fails, clears the generated reset token hash/expiry immediately, logs only a sanitized operational error label (never tokens, URLs, emails, or credentials), and still returns the identical HTTP `200` generic message so account existence is never disclosed.
-  7. Applies a bounded minimum response-time floor (`300ms` + random jitter outside test mode) to reduce response-timing variance between existing and non-existing accounts. _(Residual limitation: if an external SMTP relay exceeds the 300ms floor, tail-latency variance may still be measurable without an external background mail queue; rate limiting remains the primary defense against repeated probing.)_
+  5. Delivers a branded HTML + plain-text email (`Reset your IncidentDesk password`) via Resend's HTTPS REST API (`POST https://api.resend.com/emails`) in `server/src/services/mailService.js`, verifying the HTTP status and returned message `id` before treating delivery as successful.
+  6. If mail delivery fails (missing configuration, invalid API key, provider rejection, rate limit, timeout, or network error), clears the generated reset token hash/expiry immediately, logs only a sanitized operational error code (never API keys, tokens, URLs, or emails), and still returns the identical HTTP `200` generic message so account existence is never disclosed.
+  7. Applies a bounded minimum response-time floor (`300ms` + random jitter outside test mode) to reduce response-timing variance between existing and non-existing accounts. _(Residual limitation: if an external email API call exceeds the 300ms floor, tail-latency variance may still be measurable without an external background mail queue; rate limiting remains the primary defense against repeated probing.)_
   8. Never stores raw reset tokens and never returns raw reset tokens in API responses.
 
 #### `POST /api/auth/reset-password`
@@ -83,20 +83,23 @@ Extended the existing `users` collection (`server/src/models/User.js`) without a
 
 ---
 
-## 4. Email Delivery & SMTP Configuration
+## 4. Email Delivery & Resend HTTP API Configuration
 
-Implemented in [`server/src/services/mailService.js`](../server/src/services/mailService.js) using `nodemailer`:
+Implemented in [`server/src/services/mailService.js`](../server/src/services/mailService.js) using Node.js native `fetch` against Resend's HTTPS REST API (`POST https://api.resend.com/emails`) with a bounded `AbortController` timeout (`10s` default) and zero additional email SDK/SMTP dependencies (`nodemailer` removed because Render Free blocks outbound SMTP ports `25`, `465`, and `587`):
 
-- **Environment variables (optional at boot; validated strictly when any SMTP variable is set in `server/src/config/env.js`):**
-  - `SMTP_HOST` — SMTP server hostname
-  - `SMTP_PORT` — SMTP port (`1–65535`, default `587`)
-  - `SMTP_SECURE` — `true` (port `465` implicit TLS) or `false` (`STARTTLS`)
-  - `SMTP_USER` / `SMTP_PASS` — SMTP authentication credentials (must be provided together; never logged or committed)
-  - `MAIL_FROM` — Sender address (e.g., `IncidentDesk <no-reply@yourdomain.com>`)
-  - `CLIENT_URL` — Configured frontend origin used to build reset links
-- **Local & Automated Testing Status:**
-  - Automated tests inject a mock mail transport (`setMailTransport`) and verify email headers, HTML/text content, `CLIENT_URL` link construction, single-use token lifecycle, and mail-failure rollback without sending real emails.
-  - **Current local environment status:** SMTP variables (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) are **not yet configured in local `server/.env`**, so live external SMTP inbox delivery has **not** been verified yet and requires valid SMTP credentials in local/deployment environments.
+- **Server-only environment variables (optional at startup; validated strictly when either email variable is set in `server/src/config/env.js` — never exposed to React/Vercel frontend code):**
+  - `RESEND_API_KEY` — Resend server API key (`re_...`, never logged or exposed in error messages or responses)
+  - `MAIL_FROM` — Authorized sender address (plain email or `Display Name <email@domain>`)
+  - `CLIENT_URL` — Configured frontend origin used to build reset links (`http://localhost:5173` locally or the deployed Vercel URL on Render)
+- **Resend Testing vs. Production Sender Rules:**
+  - **Initial testing:** Use Resend's testing sender (`IncidentDesk <onboarding@resend.dev>`), which Resend restricts to sending **only** to the email address associated with your Resend account.
+  - **Production / all other users:** Verify a custom sending domain in Resend and configure `MAIL_FROM` to an authorized address on that verified domain (e.g., `IncidentDesk <no-reply@yourdomain.com>`).
+- **Provider Error & Timeout Handling:**
+  - Checks HTTP response status and requires a non-empty JSON `id` field before treating an email as delivered (`MAIL_INVALID_API_KEY`, `MAIL_PROVIDER_REJECTED`, `MAIL_RATE_LIMITED`, `MAIL_PROVIDER_ERROR`, `MAIL_INVALID_RESPONSE`, `MAIL_TIMEOUT`, `MAIL_NETWORK_ERROR`, `MAIL_NOT_CONFIGURED`).
+  - On any failure, rolls back the stored reset token hash/expiry immediately and preserves the generic HTTP `200` forgot-password response without leaking secrets or reset tokens.
+- **Automated & Live Testing Status:**
+  - Automated tests support both `setMailTransport()` and `setMailFetch()` / `setMailTimeoutMs()` injection, verifying Resend HTTP headers, JSON payload, `CLIENT_URL` link construction, branding, provider rejections, invalid API keys, timeouts, missing configuration, rollback, and zero secret/token leakage without sending live external emails.
+  - **Current local/deployment status:** `RESEND_API_KEY` and `MAIL_FROM` must be configured in local `server/.env` and Render environment variables before verifying live inbox delivery.
 
 ---
 
@@ -114,8 +117,8 @@ All M5 local preview artifacts (`M5 Preview · Sample Data` pill, `Preview Membe
 
 ## 6. Known Limitations & Deployment Requirements
 
-1. **SMTP Credentials Required for Live Reset Emails:** Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `MAIL_FROM` in `server/.env` (locally) and hosting environment variables (M8) to enable live password-reset email delivery.
-2. **Process-Local Rate Limiters:** `register`, `login`, `forgot-password`, and `reset-password` rate limiters use `express-rate-limit`'s `MemoryStore` (suitable for single-instance deployment; does not share counters across horizontal replicas and resets on process restart). Express `trust proxy` configuration should be enabled when deploying behind a reverse proxy in M8.
+1. **Resend Credentials Required for Live Reset Emails:** Configure `RESEND_API_KEY`, `MAIL_FROM`, and `CLIENT_URL` in local `server/.env` and Render environment variables (M8) to enable live password-reset email delivery. Initial testing with `onboarding@resend.dev` can send only to the Resend account owner's email; sending to arbitrary users requires a verified Resend sending domain.
+2. **Process-Local Rate Limiters & Render Proxy Trust:** `register`, `login`, `forgot-password`, and `reset-password` rate limiters use `express-rate-limit`'s `MemoryStore` (suitable for single-instance deployment; does not share counters across horizontal replicas and resets on process restart). Express sets `trust proxy` to `1` trusted hop in `NODE_ENV=production` (`server/src/app.js`) so Render's TLS reverse proxy supplies accurate client IPs without trusting spoofed leftmost forwarded headers. See [`docs/M8_DEPLOYMENT.md`](./M8_DEPLOYMENT.md) for full Render and Vercel deployment setup.
 3. **Stateless 1-Hour Access Tokens:** Normal logout clears the client token (`sessionStorage`); full server-side revocation occurs on password reset (`tokenVersion` increment) or token expiry (1 hour).
 4. **Dashboard Severity Chart Window:** `GET /api/dashboard/summary` aggregates all workspace records for the 6 KPIs and Status Donut; the Severity BarChart reflects up to the latest 100 incidents returned by `GET /api/incidents?limit=100` (labeling the subtitle automatically if total incidents exceed 100).
 

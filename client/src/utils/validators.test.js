@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { INITIAL_MOCK_INCIDENTS } from '../data/mockData';
+import { resolveApiBaseUrl } from '../services/api';
 import { computeDashboardSummary, getUserInitials } from './formatters';
 import {
   getUtf8ByteLength,
@@ -95,5 +96,16 @@ describe('Frontend validators and formatters (M3/M4 backend alignment)', () => {
     expect(getUserInitials('Atharv Harde')).toBe('AH');
     expect(getUserInitials('Elena')).toBe('EL');
     expect(getUserInitials('')).toBe('U');
+  });
+
+  it('normalizes VITE_API_URL without trailing slashes and falls back to local API URL', () => {
+    expect(resolveApiBaseUrl('https://incidentdesk-api.onrender.com/api/')).toBe(
+      'https://incidentdesk-api.onrender.com/api'
+    );
+    expect(resolveApiBaseUrl('  https://incidentdesk-api.onrender.com/api  ')).toBe(
+      'https://incidentdesk-api.onrender.com/api'
+    );
+    expect(resolveApiBaseUrl('')).toBe('http://localhost:5000/api');
+    expect(resolveApiBaseUrl(undefined)).toBe('http://localhost:5000/api');
   });
 });

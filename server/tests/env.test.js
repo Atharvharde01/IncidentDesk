@@ -18,11 +18,33 @@ describe('Environment Configuration Validation', () => {
       port: 5000,
       nodeEnv: 'development',
       clientUrl: 'http://localhost:5173',
+      trustProxyHops: 0,
       mongodbUri: validEnv.MONGODB_URI,
       jwtSecret: validEnv.JWT_SECRET,
       jwtExpiresIn: '1h',
       jwtExpiresInSeconds: 3600,
     });
+  });
+
+  it('normalizes trailing slashes in CLIENT_URL and defaults trustProxyHops to 1 in production', () => {
+    const config = validateEnv({
+      ...validEnv,
+      NODE_ENV: 'production',
+      PORT: '10000',
+      CLIENT_URL: 'https://incidentdesk.vercel.app/',
+    });
+
+    expect(config.port).toBe(10000);
+    expect(config.clientUrl).toBe('https://incidentdesk.vercel.app');
+    expect(config.trustProxyHops).toBe(1);
+
+    expect(validateEnv({ ...validEnv, TRUST_PROXY_HOPS: '2' }).trustProxyHops).toBe(2);
+    expect(() => validateEnv({ ...validEnv, TRUST_PROXY_HOPS: 'true' })).toThrow(
+      /TRUST_PROXY_HOPS must be a valid integer/
+    );
+    expect(() => validateEnv({ ...validEnv, TRUST_PROXY_HOPS: '9' })).toThrow(
+      /TRUST_PROXY_HOPS must be a valid integer/
+    );
   });
 
   it('accepts standard mongodb:// protocol', () => {
@@ -120,42 +142,60 @@ describe('Environment Configuration Validation', () => {
     }
   });
 
-  it('validates optional SMTP settings when provided without exposing SMTP_PASS', () => {
+  it('validates optional Resend email settings when provided without exposing RESEND_API_KEY', () => {
     expect(() =>
       validateEnv({
         ...validEnv,
-        SMTP_HOST: 'smtp.example.com',
-        SMTP_PORT: '587',
-        SMTP_SECURE: 'false',
-        SMTP_USER: 'mailer@example.com',
-        SMTP_PASS: 'super-secret-smtp-pass',
-        MAIL_FROM: 'IncidentDesk <no-reply@example.com>',
+        RESEND_API_KEY: 're_test_valid_key_1234567890',
+        MAIL_FROM: 'IncidentDesk <onboarding@resend.dev>',
       })
     ).not.toThrow();
 
     expect(() =>
       validateEnv({
         ...validEnv,
-        SMTP_HOST: 'smtp.example.com',
-        SMTP_PORT: '99999',
+        RESEND_API_KEY: 're_test_valid_key_1234567890',
+        MAIL_FROM: 'onboarding@resend.dev',
+      })
+    ).not.toThrow();
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        RESEND_API_KEY: 're_test_valid_key_1234567890',
+        MAIL_FROM: '',
+      })
+    ).toThrow(/MAIL_FROM is required/);
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        RESEND_API_KEY: '',
+        MAIL_FROM: 'IncidentDesk <onboarding@resend.dev>',
+      })
+    ).toThrow(/RESEND_API_KEY is required/);
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        RESEND_API_KEY: 're_test_valid_key_1234567890',
         MAIL_FROM: 'invalid-email',
       })
-    ).toThrow(/SMTP_PORT must be a valid integer/);
+    ).toThrow(/MAIL_FROM must be a valid email address/);
 
-    const fakePass = 'never-leak-this-smtp-password';
+    const fakeSecretKey = 'invalid-secret-resend-key-do-not-leak';
     let caught;
     try {
       validateEnv({
         ...validEnv,
-        SMTP_HOST: 'smtp.example.com',
-        SMTP_PASS: fakePass,
-        MAIL_FROM: 'no-reply@example.com',
+        RESEND_API_KEY: fakeSecretKey,
+        MAIL_FROM: 'IncidentDesk <onboarding@resend.dev>',
       });
     } catch (error) {
       caught = error;
     }
     expect(caught).toBeDefined();
-    expect(caught.message).toMatch(/SMTP_USER and SMTP_PASS must both be provided/);
-    expect(caught.message).not.toContain(fakePass);
+    expect(caught.message).toMatch(/RESEND_API_KEY must be a valid Resend API key/);
+    expect(caught.message).not.toContain(fakeSecretKey);
   });
 });

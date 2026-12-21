@@ -211,7 +211,7 @@ describe('Server Startup & Graceful Shutdown Lifecycle', () => {
     };
 
     const fakeApp = {
-      listen: vi.fn((_port, cb) => {
+      listen: vi.fn((_port, _host, cb) => {
         callOrder.push('http.listen');
         cb();
         return fakeHttpServer;
@@ -233,6 +233,8 @@ describe('Server Startup & Graceful Shutdown Lifecycle', () => {
       disconnectDb,
       registerSignals: false,
     });
+
+    expect(fakeApp.listen).toHaveBeenCalledWith(5000, '0.0.0.0', expect.any(Function));
 
     const onExit = vi.fn();
     await shutdownServer(server, { disconnectDb, signal: 'SIGTERM', onExit });
@@ -278,7 +280,7 @@ describe('Server Startup & Graceful Shutdown Lifecycle', () => {
       }),
     };
     const fakeApp = {
-      listen: vi.fn((_port, cb) => {
+      listen: vi.fn((_port, _host, cb) => {
         cb();
         return fakeHttpServer;
       }),

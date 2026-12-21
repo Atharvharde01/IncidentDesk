@@ -79,8 +79,15 @@ const getFriendlyStatusMessage = (status, serverMessage) => {
   }
 };
 
+export const resolveApiBaseUrl = (rawUrl = import.meta.env.VITE_API_URL) => {
+  if (typeof rawUrl === 'string' && rawUrl.trim() !== '') {
+    return rawUrl.trim().replace(/\/+$/, '');
+  }
+  return 'http://localhost:5000/api';
+};
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  baseURL: resolveApiBaseUrl(),
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json',

@@ -12,7 +12,14 @@ import {
   requestPasswordReset,
   RESET_TOKEN_TTL_MS,
 } from '../src/services/authService.js';
-import { resetMailTransport, setMailTransport } from '../src/services/mailService.js';
+import {
+  RESEND_API_URL,
+  resetMailTransport,
+  sendPasswordResetEmail,
+  setMailFetch,
+  setMailTimeoutMs,
+  setMailTransport,
+} from '../src/services/mailService.js';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER } from '../src/utils/generateToken.js';
 
 const TEST_JWT_SECRET = 'test-secret-key-with-sufficient-entropy-for-m6-reset-testing-123456';
@@ -556,5 +563,312 @@ describe('Password Recovery & JWT Session Invalidation APIs', () => {
       expect(meAfter.status).toBe(200);
       expect(meAfter.body.data.user.id).toBe(userId);
     }, 20000);
+  });
+
+  describe('Resend HTTP Email Transport & Error Handling', () => {
+    const originalResendApiKey = process.env.RESEND_API_KEY;
+    const originalMailFrom = process.env.MAIL_FROM;
+
+    beforeEach(() => {
+      resetMailTransport();
+      process.env.RESEND_API_KEY = 're_test_secret_api_key_9876543210';
+      process.env.MAIL_FROM = 'IncidentDesk <onboarding@resend.dev>';
+    });
+
+    afterEach(() => {
+      resetMailTransport();
+      if (originalResendApiKey === undefined) {
+        delete process.env.RESEND_API_KEY;
+      } else {
+        process.env.RESEND_API_KEY = originalResendApiKey;
+      }
+      if (originalMailFrom === undefined) {
+        delete process.env.MAIL_FROM;
+      } else {
+        process.env.MAIL_FROM = originalMailFrom;
+      }
+    });
+
+    it('sends a branded password reset email via POST https://api.resend.com/emails and returns provider messageId', async () => {
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 're_msg_abc123' }),
+      }));
+      setMailFetch(fetchMock);
+
+      const userId = new mongoose.Types.ObjectId();
+      vi.spyOn(User, 'findOne').mockResolvedValue({
+        _id: userId,
+        name: 'Atharv Harde',
+        email: 'atharv@example.com',
+      });
+      const updateSpy = vi.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+
+      const response = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'atharv@example.com' });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        success: true,
+        message: FORGOT_PASSWORD_GENERIC_MESSAGE,
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, options] = fetchMock.mock.calls[0];
+      expect(url).toBe(RESEND_API_URL);
+      expect(options.method).toBe('POST');
+      expect(options.headers.Authorization).toBe('Bearer re_test_secret_api_key_9876543210');
+      expect(options.headers['Content-Type']).toBe('application/json');
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+
+      const payload = JSON.parse(options.body);
+      expect(payload.from).toBe('IncidentDesk <onboarding@resend.dev>');
+      expect(payload.to).toEqual(['atharv@example.com']);
+      expect(payload.subject).toBe('Reset your IncidentDesk password');
+      expect(payload.html).toContain('Incident<span style="color:#4F46E5;">Desk</span>');
+      expect(payload.text).toContain('https://app.incidentdesk.example/reset-password?token=');
+
+      const rawToken = extractResetTokenFromEmail(payload);
+      expect(rawToken).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(response.body)).not.toContain(rawToken);
+      expect(JSON.stringify(response.body)).not.toContain('re_test_secret_api_key_9876543210');
+
+      // Token remains stored because Resend confirmed delivery
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects provider 403/422 errors and malformed 200 responses without claiming delivery, rolling back reset token', async () => {
+      const fetchMock = vi.fn(async () => ({
+        ok: false,
+        status: 403,
+        json: async () => ({
+          statusCode: 403,
+          name: 'validation_error',
+          message: 'You can only send testing emails to your own email address.',
+        }),
+      }));
+      setMailFetch(fetchMock);
+
+      await expect(
+        sendPasswordResetEmail({
+          to: 'other@example.com',
+          name: 'Other User',
+          resetUrl: 'https://app.incidentdesk.example/reset-password?token=abc',
+        })
+      ).rejects.toMatchObject({
+        code: 'MAIL_PROVIDER_REJECTED',
+        providerStatus: 403,
+      });
+
+      // Also verify 200 without an id is never treated as delivered
+      setMailFetch(
+        vi.fn(async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+        }))
+      );
+      await expect(
+        sendPasswordResetEmail({
+          to: 'other@example.com',
+          name: 'Other User',
+          resetUrl: 'https://app.incidentdesk.example/reset-password?token=abc',
+        })
+      ).rejects.toMatchObject({
+        code: 'MAIL_INVALID_RESPONSE',
+      });
+
+      // End-to-end forgot-password rolls back token and keeps generic 200 response on 422 rejection
+      setMailFetch(
+        vi.fn(async () => ({
+          ok: false,
+          status: 422,
+          json: async () => ({ name: 'validation_error', message: 'Unverified domain' }),
+        }))
+      );
+      const userId = new mongoose.Types.ObjectId();
+      vi.spyOn(User, 'findOne').mockResolvedValue({
+        _id: userId,
+        name: 'Atharv',
+        email: 'atharv@example.com',
+      });
+      const updateSpy = vi.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+
+      const res = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'atharv@example.com' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        success: true,
+        message: FORGOT_PASSWORD_GENERIC_MESSAGE,
+      });
+      expect(updateSpy).toHaveBeenCalledTimes(2);
+      expect(updateSpy.mock.calls[1][1]).toEqual({
+        $set: { passwordResetTokenHash: null, passwordResetExpiresAt: null },
+      });
+    });
+
+    it('handles invalid Resend API key (HTTP 401), rolls back reset token, preserves generic response, and leaks neither key nor token in logs', async () => {
+      const secretKey = 're_super_secret_invalid_key_999999';
+      process.env.RESEND_API_KEY = secretKey;
+      process.env.NODE_ENV = 'production';
+
+      const fetchMock = vi.fn(async () => ({
+        ok: false,
+        status: 401,
+        json: async () => ({
+          statusCode: 401,
+          name: 'invalid_api_key',
+          message: `API key ${secretKey} is invalid`,
+        }),
+      }));
+      setMailFetch(fetchMock);
+
+      await expect(
+        sendPasswordResetEmail({
+          to: 'atharv@example.com',
+          name: 'Atharv',
+          resetUrl: 'https://app.incidentdesk.example/reset-password?token=deadbeef',
+        })
+      ).rejects.toMatchObject({
+        code: 'MAIL_INVALID_API_KEY',
+        providerStatus: 401,
+      });
+
+      const userId = new mongoose.Types.ObjectId();
+      vi.spyOn(User, 'findOne').mockResolvedValue({
+        _id: userId,
+        name: 'Atharv',
+        email: 'atharv@example.com',
+      });
+      const updateSpy = vi.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const result = await requestPasswordReset(
+        { email: 'atharv@example.com' },
+        { minResponseMs: 0 }
+      );
+
+      expect(result).toEqual({ message: FORGOT_PASSWORD_GENERIC_MESSAGE });
+      expect(updateSpy).toHaveBeenCalledTimes(2);
+      expect(updateSpy.mock.calls[1][1]).toEqual({
+        $set: { passwordResetTokenHash: null, passwordResetExpiresAt: null },
+      });
+
+      const sentBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+      const rawToken = extractResetTokenFromEmail(sentBody);
+      expect(rawToken).toMatch(/^[0-9a-f]{64}$/);
+
+      expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+      const loggedOutput = consoleErrorSpy.mock.calls.flat().join(' ');
+      expect(loggedOutput).toContain('MAIL_INVALID_API_KEY');
+      expect(loggedOutput).not.toContain(secretKey);
+      expect(loggedOutput).not.toContain(rawToken);
+      expect(loggedOutput).not.toContain('atharv@example.com');
+    });
+
+    it('aborts hung requests on network timeout and handles network errors safely', async () => {
+      setMailTimeoutMs(25);
+      setMailFetch(
+        vi.fn(
+          (_url, { signal }) =>
+            new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                const abortErr = new Error('The operation was aborted');
+                abortErr.name = 'AbortError';
+                reject(abortErr);
+              });
+            })
+        )
+      );
+
+      await expect(
+        sendPasswordResetEmail({
+          to: 'atharv@example.com',
+          name: 'Atharv',
+          resetUrl: 'https://app.incidentdesk.example/reset-password?token=timeouttest',
+        })
+      ).rejects.toMatchObject({
+        code: 'MAIL_TIMEOUT',
+        statusCode: 504,
+      });
+
+      const userId = new mongoose.Types.ObjectId();
+      vi.spyOn(User, 'findOne').mockResolvedValue({
+        _id: userId,
+        name: 'Atharv',
+        email: 'atharv@example.com',
+      });
+      const updateSpy = vi.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+
+      const res = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'atharv@example.com' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        success: true,
+        message: FORGOT_PASSWORD_GENERIC_MESSAGE,
+      });
+      expect(updateSpy).toHaveBeenCalledTimes(2);
+
+      // Also verify raw network errors map to MAIL_NETWORK_ERROR
+      setMailFetch(vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+      await expect(
+        sendPasswordResetEmail({
+          to: 'atharv@example.com',
+          name: 'Atharv',
+          resetUrl: 'https://app.incidentdesk.example/reset-password?token=neterr',
+        })
+      ).rejects.toMatchObject({
+        code: 'MAIL_NETWORK_ERROR',
+        statusCode: 502,
+      });
+    });
+
+    it('fails cleanly with MAIL_NOT_CONFIGURED when RESEND_API_KEY or MAIL_FROM is missing and preserves generic forgot-password response', async () => {
+      delete process.env.RESEND_API_KEY;
+      delete process.env.MAIL_FROM;
+
+      const fetchSpy = vi.fn();
+      setMailFetch(fetchSpy);
+
+      await expect(
+        sendPasswordResetEmail({
+          to: 'atharv@example.com',
+          name: 'Atharv',
+          resetUrl: 'https://app.incidentdesk.example/reset-password?token=missingcfg',
+        })
+      ).rejects.toMatchObject({
+        code: 'MAIL_NOT_CONFIGURED',
+        statusCode: 503,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const userId = new mongoose.Types.ObjectId();
+      vi.spyOn(User, 'findOne').mockResolvedValue({
+        _id: userId,
+        name: 'Atharv',
+        email: 'atharv@example.com',
+      });
+      const updateSpy = vi.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+
+      const res = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'atharv@example.com' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        success: true,
+        message: FORGOT_PASSWORD_GENERIC_MESSAGE,
+      });
+      expect(updateSpy).toHaveBeenCalledTimes(2);
+      expect(updateSpy.mock.calls[1][1]).toEqual({
+        $set: { passwordResetTokenHash: null, passwordResetExpiresAt: null },
+      });
+    });
   });
 });

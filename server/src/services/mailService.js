@@ -1,10 +1,12 @@
-import nodemailer from 'nodemailer';
-import { getSmtpConfig } from '../config/env.js';
+import { getMailConfig } from '../config/env.js';
 import AppError from '../utils/AppError.js';
 
+export const RESEND_API_URL = 'https://api.resend.com/emails';
+export const DEFAULT_MAIL_TIMEOUT_MS = 10_000;
+
 let customMailTransport = null;
-let cachedTransportKey = null;
-let cachedSmtpTransport = null;
+let customMailFetch = null;
+let customMailTimeoutMs = null;
 
 const escapeHtml = (value) =>
   String(value)
@@ -14,52 +16,158 @@ const escapeHtml = (value) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+const createMailError = (message, statusCode, code, providerStatus = null) => {
+  const error = new AppError(message, statusCode);
+  error.code = code;
+  if (providerStatus !== null) {
+    error.providerStatus = providerStatus;
+  }
+  return error;
+};
+
 export const setMailTransport = (transport) => {
   customMailTransport = transport;
 };
 
+export const setMailFetch = (fetchImpl) => {
+  customMailFetch = fetchImpl;
+};
+
+export const setMailTimeoutMs = (timeoutMs) => {
+  customMailTimeoutMs = timeoutMs;
+};
+
 export const resetMailTransport = () => {
   customMailTransport = null;
-  cachedTransportKey = null;
-  cachedSmtpTransport = null;
+  customMailFetch = null;
+  customMailTimeoutMs = null;
 };
+
+export const createResendTransport = ({
+  apiKey,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_MAIL_TIMEOUT_MS,
+  apiUrl = RESEND_API_URL,
+}) => ({
+  sendMail: async ({ from, to, subject, text, html }) => {
+    if (typeof fetchImpl !== 'function') {
+      throw createMailError(
+        'HTTP fetch client is not available',
+        503,
+        'MAIL_TRANSPORT_UNAVAILABLE'
+      );
+    }
+
+    const recipients = Array.isArray(to) ? to : [to];
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+
+    let response;
+    try {
+      response = await fetchImpl(apiUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: recipients,
+          subject,
+          html,
+          text,
+        }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) {
+        throw createMailError('Email provider request timed out', 504, 'MAIL_TIMEOUT');
+      }
+      throw createMailError('Unable to reach email delivery provider', 502, 'MAIL_NETWORK_ERROR');
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      if (response.status === 401 || data?.name === 'invalid_api_key') {
+        throw createMailError(
+          'Email provider rejected API credentials',
+          502,
+          'MAIL_INVALID_API_KEY',
+          response.status
+        );
+      }
+
+      if (response.status === 400 || response.status === 403 || response.status === 422) {
+        throw createMailError(
+          'Email provider rejected the message request',
+          502,
+          'MAIL_PROVIDER_REJECTED',
+          response.status
+        );
+      }
+
+      if (response.status === 429) {
+        throw createMailError(
+          'Email provider rate limit exceeded',
+          503,
+          'MAIL_RATE_LIMITED',
+          response.status
+        );
+      }
+
+      throw createMailError(
+        'Email provider failed to send message',
+        502,
+        'MAIL_PROVIDER_ERROR',
+        response.status
+      );
+    }
+
+    if (typeof data?.id !== 'string' || data.id.trim().length === 0) {
+      throw createMailError(
+        'Email provider returned an unexpected response',
+        502,
+        'MAIL_INVALID_RESPONSE',
+        response.status
+      );
+    }
+
+    return {
+      provider: 'resend',
+      messageId: data.id.trim(),
+    };
+  },
+});
 
 const resolveMailTransport = () => {
   if (customMailTransport) {
-    const smtp = getSmtpConfig();
+    const mail = getMailConfig();
     return {
       transport: customMailTransport,
-      from: smtp.from || 'IncidentDesk <no-reply@incidentdesk.local>',
+      from: mail.from || 'IncidentDesk <onboarding@resend.dev>',
     };
   }
 
-  const smtp = getSmtpConfig();
-  if (!smtp.configured) {
-    throw new AppError('SMTP email delivery is not configured', 503);
+  const mail = getMailConfig();
+  if (!mail.configured) {
+    throw createMailError('Resend email delivery is not configured', 503, 'MAIL_NOT_CONFIGURED');
   }
 
-  const transportKey = `${smtp.host}:${smtp.port}:${smtp.secure}:${smtp.user}`;
-  if (!cachedSmtpTransport || cachedTransportKey !== transportKey) {
-    const transportConfig = {
-      host: smtp.host,
-      port: smtp.port,
-      secure: smtp.secure,
-    };
-
-    if (smtp.user && smtp.pass) {
-      transportConfig.auth = {
-        user: smtp.user,
-        pass: smtp.pass,
-      };
-    }
-
-    cachedSmtpTransport = nodemailer.createTransport(transportConfig);
-    cachedTransportKey = transportKey;
-  }
+  const transport = createResendTransport({
+    apiKey: mail.resendApiKey,
+    fetchImpl: customMailFetch || globalThis.fetch,
+    timeoutMs: customMailTimeoutMs ?? DEFAULT_MAIL_TIMEOUT_MS,
+  });
 
   return {
-    transport: cachedSmtpTransport,
-    from: smtp.from,
+    transport,
+    from: mail.from,
   };
 };
 
