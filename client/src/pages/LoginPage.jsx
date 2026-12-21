@@ -23,7 +23,9 @@ function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const passwordResetSuccess = Boolean(location.state?.passwordResetSuccess);
-  const redirectTarget = location.state?.from?.pathname || '/dashboard';
+  const rawFrom = location.state?.from?.pathname;
+  const redirectTarget =
+    rawFrom && rawFrom !== '/' && rawFrom !== '/login' ? rawFrom : '/dashboard';
 
   const handleChange = (field) => (event) => {
     setFormData((prev) => ({ ...prev, [field]: event.target.value }));

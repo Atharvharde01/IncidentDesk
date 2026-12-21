@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { INITIAL_MOCK_INCIDENTS, MOCK_USERS } from './data/mockData';
 import { TOKEN_STORAGE_KEY } from './services/api';
 import * as authService from './services/authService';
@@ -22,9 +22,15 @@ const ACTIVE_USER = {
   email: MOCK_USERS[0].email,
 };
 
+function LocationProbe() {
+  const { pathname } = useLocation();
+  return <div data-testid="current-pathname">{pathname}</div>;
+}
+
 function renderApp(initialPath = '/') {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
+      <LocationProbe />
       <App />
     </MemoryRouter>
   );
@@ -67,12 +73,23 @@ describe('App routing, protected routes, profile management, sidebar UX, and das
     });
   });
 
-  it('redirects unauthenticated users from protected routes to /login', async () => {
+  it('renders login directly on / when unauthenticated and redirects protected routes to /', async () => {
+    const { unmount } = renderApp('/');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Sign in to IncidentDesk' })).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('current-pathname')).toHaveTextContent('/');
+    expect(dashboardService.fetchDashboardSummary).not.toHaveBeenCalled();
+
+    unmount();
+
     renderApp('/dashboard');
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Sign in to IncidentDesk' })).toBeInTheDocument();
     });
+    expect(screen.getByTestId('current-pathname')).toHaveTextContent('/');
     expect(dashboardService.fetchDashboardSummary).not.toHaveBeenCalled();
   });
 

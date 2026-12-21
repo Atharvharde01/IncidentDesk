@@ -86,7 +86,7 @@ function AuthLayout() {
     <div className={`id-auth-shell ${isCompactViewport ? 'is-compact' : ''}`}>
       <section className="id-auth-brand-panel" aria-label="IncidentDesk platform overview">
         <div>
-          <Link to="/login" className="id-brand-link" aria-label="IncidentDesk">
+          <Link to="/" className="id-brand-link" aria-label="IncidentDesk">
             <img src={incidentDeskLogo} alt="IncidentDesk" className="id-brand-logo-img" />
           </Link>
         </div>
@@ -119,7 +119,7 @@ function AuthLayout() {
                   <>
                     Already have an account?{' '}
                     <Link
-                      to="/login"
+                      to="/"
                       onClick={() => setMobileFormRevealed(true)}
                       style={{ fontWeight: 600 }}
                     >

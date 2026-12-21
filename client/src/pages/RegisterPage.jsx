@@ -190,7 +190,7 @@ function RegisterPage() {
       >
         <p style={{ color: 'var(--id-text-secondary)' }}>
           Already have an account?{' '}
-          <Link to="/login" style={{ fontWeight: 600 }}>
+          <Link to="/" style={{ fontWeight: 600 }}>
             Sign in
           </Link>
         </p>

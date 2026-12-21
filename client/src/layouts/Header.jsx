@@ -63,7 +63,7 @@ function Header({ onOpenMobileMenu }) {
   const handleSignOut = () => {
     setMenuOpen(false);
     logout();
-    navigate('/login', { replace: true });
+    navigate('/', { replace: true });
   };
 
   return (

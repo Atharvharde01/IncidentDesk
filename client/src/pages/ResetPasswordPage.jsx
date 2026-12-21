@@ -88,7 +88,7 @@ function ResetPasswordPage() {
       logout({ silent: true });
       setResetCompleted(true);
       toast.success('Password updated successfully. Please sign in with your new password.');
-      navigate('/login', { replace: true, state: { passwordResetSuccess: true } });
+      navigate('/', { replace: true, state: { passwordResetSuccess: true } });
     } catch (error) {
       const message = error.message || 'Unable to reset your password. Please try again.';
       if (error.status === 400 && /expired/i.test(message)) {
@@ -121,7 +121,7 @@ function ResetPasswordPage() {
             Your password has been reset and previous sessions have been signed out. Sign in with
             your new password to continue.
           </p>
-          <Button to="/login" fullWidth size="lg" className="mt-2">
+          <Button to="/" fullWidth size="lg" className="mt-2">
             Continue to login
           </Button>
         </div>
@@ -156,7 +156,7 @@ function ResetPasswordPage() {
             <Button to="/forgot-password" fullWidth size="lg">
               Request a new reset link
             </Button>
-            <Button to="/login" variant="outline" fullWidth leftIcon={ArrowLeft}>
+            <Button to="/" variant="outline" fullWidth leftIcon={ArrowLeft}>
               Back to login
             </Button>
           </div>
@@ -245,11 +245,7 @@ function ResetPasswordPage() {
         className="mt-4 pt-3 text-center"
         style={{ borderTop: '1px solid var(--id-border-subtle)', fontSize: '0.84rem' }}
       >
-        <Link
-          to="/login"
-          className="d-inline-flex align-items-center gap-1"
-          style={{ fontWeight: 600 }}
-        >
+        <Link to="/" className="d-inline-flex align-items-center gap-1" style={{ fontWeight: 600 }}>
           <ArrowLeft size={14} aria-hidden="true" />
           <span>Back to login</span>
         </Link>

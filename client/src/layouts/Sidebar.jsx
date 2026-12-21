@@ -54,7 +54,7 @@ function SidebarContent({
     if (onCloseMobile) {
       onCloseMobile();
     }
-    navigate('/login', { replace: true });
+    navigate('/', { replace: true });
   };
 
   return (

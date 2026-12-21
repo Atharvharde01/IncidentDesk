@@ -77,7 +77,7 @@ function ForgotPasswordPage() {
           </p>
 
           <div className="d-flex flex-column gap-2">
-            <Button to="/login" fullWidth size="lg">
+            <Button to="/" fullWidth size="lg">
               Back to login
             </Button>
             <Button
@@ -140,7 +140,7 @@ function ForgotPasswordPage() {
             style={{ borderTop: '1px solid var(--id-border-subtle)', fontSize: '0.84rem' }}
           >
             <Link
-              to="/login"
+              to="/"
               className="d-inline-flex align-items-center gap-1"
               style={{ fontWeight: 600 }}
             >
