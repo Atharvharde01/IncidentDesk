@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="IncidentDesk">
+  <defs>
+    <linearGradient id="id-mark-grad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5" />
+      <stop offset="100%" stop-color="#3730A3" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="36" height="36" rx="10" fill="url(#id-mark-grad)" />
+  <path
+    d="M18 7.5L27 11.4V17.9C27 23.1 23.2 27.6 18 29.1C12.8 27.6 9 23.1 9 17.9V11.4L18 7.5Z"
+    stroke="#FFFFFF"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M12.6 18.2H15.4L17 14.6L19.2 21.5L20.9 18.2H23.5"
+    stroke="#FFFFFF"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

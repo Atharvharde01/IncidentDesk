@@ -1,0 +1,137 @@
+:root {
+  /* Core Neutral Palette */
+  --id-bg: #f5f7fb;
+  --id-surface: #ffffff;
+  --id-surface-subtle: #f8fafc;
+  --id-surface-hover: #f1f5f9;
+  --id-glass-bg: rgba(255, 255, 255, 0.84);
+  --id-glass-border: rgba(229, 234, 242, 0.85);
+  --id-backdrop: rgba(15, 23, 42, 0.45);
+
+  /* Typography Colors */
+  --id-text-primary: #172033;
+  --id-text-secondary: #64748b;
+  --id-text-muted: #94a3b8;
+  --id-text-inverse: #ffffff;
+
+  /* Single Primary Accent (Indigo) */
+  --id-accent: #4f46e5;
+  --id-accent-hover: #4338ca;
+  --id-accent-active: #3730a3;
+  --id-accent-soft: #eef2ff;
+  --id-accent-border: #c7d2fe;
+
+  /* Borders */
+  --id-border: #e5eaf2;
+  --id-border-subtle: #eef2f7;
+  --id-border-strong: #cbd5e1;
+
+  /* Semantic Severity Palette (Consistent Everywhere) */
+  --id-sev-low-text: #15803d;
+  --id-sev-low-bg: #dcfce7;
+  --id-sev-low-border: #bbf7d0;
+  --id-sev-low-dot: #16a34a;
+
+  --id-sev-medium-text: #b45309;
+  --id-sev-medium-bg: #fef3c7;
+  --id-sev-medium-border: #fde68a;
+  --id-sev-medium-dot: #d97706;
+
+  --id-sev-high-text: #c2410c;
+  --id-sev-high-bg: #ffedd5;
+  --id-sev-high-border: #fed7aa;
+  --id-sev-high-dot: #ea580c;
+
+  --id-sev-critical-text: #b91c1c;
+  --id-sev-critical-bg: #fee2e2;
+  --id-sev-critical-border: #fecaca;
+  --id-sev-critical-dot: #dc2626;
+
+  /* Semantic Status Palette (Consistent Everywhere) */
+  --id-status-open-text: #1d4ed8;
+  --id-status-open-bg: #dbeafe;
+  --id-status-open-border: #bfdbfe;
+  --id-status-open-dot: #2563eb;
+
+  --id-status-investigating-text: #4338ca;
+  --id-status-investigating-bg: #e0e7ff;
+  --id-status-investigating-border: #c7d2fe;
+  --id-status-investigating-dot: #4f46e5;
+
+  --id-status-resolved-text: #15803d;
+  --id-status-resolved-bg: #dcfce7;
+  --id-status-resolved-border: #bbf7d0;
+  --id-status-resolved-dot: #16a34a;
+
+  --id-status-closed-text: #475569;
+  --id-status-closed-bg: #f1f5f9;
+  --id-status-closed-border: #cbd5e1;
+  --id-status-closed-dot: #64748b;
+
+  /* Feedback Colors */
+  --id-danger: #dc2626;
+  --id-danger-hover: #b91c1c;
+  --id-danger-soft: #fef2f2;
+  --id-danger-border: #fecaca;
+  --id-success: #16a34a;
+  --id-warning: #d97706;
+
+  /* Typography */
+  --id-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --id-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --id-text-xs: 0.75rem;
+  --id-text-sm: 0.875rem;
+  --id-text-base: 0.9375rem;
+  --id-text-lg: 1.0625rem;
+  --id-text-xl: 1.25rem;
+  --id-text-2xl: 1.5rem;
+  --id-text-3xl: 1.875rem;
+
+  /* Spacing Scale */
+  --id-space-1: 0.25rem;
+  --id-space-2: 0.5rem;
+  --id-space-3: 0.75rem;
+  --id-space-4: 1rem;
+  --id-space-5: 1.25rem;
+  --id-space-6: 1.5rem;
+  --id-space-8: 2rem;
+  --id-space-10: 2.5rem;
+
+  /* Border Radii */
+  --id-radius-sm: 6px;
+  --id-radius-md: 10px;
+  --id-radius-lg: 14px;
+  --id-radius-xl: 18px;
+  --id-radius-pill: 9999px;
+
+  /* Elevation Shadows */
+  --id-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --id-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --id-shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.07), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --id-shadow-lg: 0 20px 44px -12px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
+  --id-focus-ring: 0 0 0 3px rgba(79, 70, 229, 0.22);
+
+  /* Transitions */
+  --id-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --id-duration-fast: 150ms;
+  --id-duration-base: 220ms;
+  --id-duration-slow: 320ms;
+
+  /* Z-Index Layers */
+  --id-z-header: 20;
+  --id-z-sidebar: 30;
+  --id-z-backdrop: 40;
+  --id-z-drawer: 50;
+  --id-z-modal: 60;
+  --id-z-toast: 70;
+
+  /* Layout Dimensions */
+  --id-sidebar-width: 256px;
+  --id-sidebar-collapsed-width: 82px;
+  --id-header-height: 64px;
+  --id-control-height: 40px;
+  --id-control-height-sm: 34px;
+  --id-control-height-lg: 44px;
+  --id-content-max-width: 1380px;
+}

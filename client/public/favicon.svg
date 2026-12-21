@@ -1,11 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="8" fill="#0d6efd" />
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="id-fav-grad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5" />
+      <stop offset="100%" stop-color="#3730A3" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="36" height="36" rx="10" fill="url(#id-fav-grad)" />
   <path
-    d="M16 5.5L24.5 9.2V15.8C24.5 20.9 20.9 25.4 16 26.8C11.1 25.4 7.5 20.9 7.5 15.8V9.2L16 5.5Z"
-    stroke="#ffffff"
+    d="M18 7.5L27 11.4V17.9C27 23.1 23.2 27.6 18 29.1C12.8 27.6 9 23.1 9 17.9V11.4L18 7.5Z"
+    stroke="#FFFFFF"
     stroke-width="2"
     stroke-linejoin="round"
   />
-  <path d="M16 11.5V16.8" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" />
-  <circle cx="16" cy="20.6" r="1.25" fill="#ffffff" />
+  <path
+    d="M12.6 18.2H15.4L17 14.6L19.2 21.5L20.9 18.2H23.5"
+    stroke="#FFFFFF"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
 </svg>
