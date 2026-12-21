@@ -1,7 +1,7 @@
 # CodeZero Usage Log
 
 > **Project:** IncidentDesk – Cloud Incident Management System
-> **Last Updated:** Milestone 1 (M1)
+> **Last Updated:** Milestone 2 (M2)
 > **Rule:** Only genuine, independently verified CodeZero interactions are recorded in this log. Activities not yet performed remain marked **PENDING**.
 
 ---
@@ -12,21 +12,9 @@
 | --- | -------------------------- | ------------------------------------------- | ------------- |
 | 1   | Architecture Understanding | Read-only repository analysis (`Ask First`) | **COMPLETED** |
 | 2   | Backend Development        | —                                           | **PENDING**   |
-| 3   | Database Integration       | —                                           | **PENDING**   |
+| 3   | Database Integration       | Read-only analysis (`Ask First`)            | **COMPLETED** |
 | 4   | Debugging                  | —                                           | **PENDING**   |
 | 5   | Testing                    | —                                           | **PENDING**   |
-
----
-
-## Activity Status Overview
-
-| # | Activity | Mode | Status |
-| --- | --- | --- | --- |
-| 1 | Architecture Understanding | Read-only repository analysis (`Ask First`) | **COMPLETED** |
-| 2 | Backend Development | — | **PENDING** |
-| 3 | Database Integration | — | **PENDING** |
-| 4 | Debugging | — | **PENDING** |
-| 5 | Testing | — | **PENDING** |
 
 ---
 
@@ -191,13 +179,83 @@ CodeZero successfully analysed the IncidentDesk M1 repository in read-only mode 
 
 ## 3. Database Integration
 
-- **Status:** PENDING
-- **Objective:**
-- **Actual CodeZero prompt:**
-- **CodeZero response:**
-- **Changes implemented:**
-- **Independent verification:**
-- **Final outcome:**
+- **Status:** COMPLETED
+- **Tool:** CodeZero VS Code Extension
+- **AI Provider:** GitHub Copilot
+- **Agent:** Code-Zero
+- **Activity Type / Mode:** Read-only analysis (`Ask First`)
+
+### Objective
+
+Review MongoDB connection architecture, Mongoose models, database relationships, indexes, health endpoints, error handling, testing, and M3 readiness.
+
+### Actual CodeZero Prompt
+
+Opening submitted to CodeZero (`Ask First` / Read-only mode):
+
+```text
+I am developing IncidentDesk, a JavaScript-based MERN
+Cloud Incident Management System.
+
+Milestone 2 has just been implemented.
+The application now uses MongoDB Atlas with Mongoose.
+
+I want you to perform a READ-ONLY technical analysis
+of the database architecture.
+```
+
+Scope sections covered in the submitted read-only prompt:
+
+1. MongoDB connection architecture
+2. User and Incident models
+3. Database relationships
+4. Database indexing
+5. Health and readiness endpoints
+6. Error handling
+7. Testing review
+8. Architectural assessment
+9. M3 authentication readiness
+
+### CodeZero Response Summary
+
+CodeZero inspected the M2 database integration implementation in read-only mode and reported findings across ten areas:
+
+1. **MongoDB Connection Architecture:** Confirmed the connection module (`server/src/config/database.js`) is well structured with URI redaction and default `incidentdesk_db` selection.
+2. **Connection Deduplication:** Noted that `connectDatabase()` uses an in-flight promise to deduplicate concurrent connection attempts, but concurrent callers and retry-after-failure behavior lacked explicit automated test coverage.
+3. **User & Incident Schemas:** Confirmed `User` (`users`) and `Incident` (`incidents`) schemas match the approved two-collection architecture, including constraints, defaults, enums, and `passwordHash` exclusion.
+4. **ObjectId Reference Limitations:** Noted that MongoDB ObjectId references (`createdBy`, `assignedTo`) do not automatically verify referenced user existence at the database level and that lifecycle timestamp synchronization (`resolvedAt`, `closedAt`) and access rules must be enforced in future M3/M4 service logic.
+5. **Database Indexes:** Confirmed the initial non-redundant index set is reasonable for anticipated query patterns and recommended reviewing indexes against real query plans once M4/M6 APIs exist.
+6. **Readiness Endpoint:** Confirmed `GET /api/health` and `GET /api/health/ready` work correctly without exposing credentials.
+7. **Production Error-Disclosure Risk:** Identified that `AppError` defaulted to status `500` with `isOperational = true`, allowing `server/src/middleware/errorHandler.js` to expose `5xx` error messages and arbitrary `details` in production.
+8. **Graceful Shutdown Limitations:** Identified that `shutdownServer()` in `server/src/server.js` could skip MongoDB disconnection if `server.close()` failed, and had no bounded shutdown timeout; also flagged verifying cleanup when HTTP listener startup fails after MongoDB connects.
+9. **Test Isolation & Coverage Gaps:** Confirmed tests were properly isolated from live MongoDB Atlas data, while identifying missing edge-case tests (concurrent DB connections, shutdown failure paths, and production `AppError` disclosure cases).
+10. **M3 Authentication Readiness:** Confirmed `JWT_SECRET` validation, password verification, registration/login routes, and JWT middleware remain pending for Milestone 3 as planned.
+
+### Changes Implemented
+
+None by CodeZero. Activity 3 was strictly a read-only review; CodeZero did not modify any application files or MongoDB Atlas data.
+
+Based on independent verification of CodeZero's findings, Antigravity independently implemented and verified the subsequent hardening fixes before closing M2:
+
+- Hardened `server/src/utils/AppError.js` to validate integer status codes in `400`–`599` and mark only `4xx` errors as operational.
+- Hardened `server/src/middleware/errorHandler.js` so all `5xx` errors return generic `'Internal Server Error'` in production and sensitive `details`/stack traces are never leaked in production.
+- Hardened `server/src/server.js` with `try/finally` MongoDB disconnection during shutdown, a bounded shutdown timeout (`DEFAULT_SHUTDOWN_TIMEOUT_MS`), multi-signal deduplication, and MongoDB cleanup when HTTP listener startup fails.
+- Added automated tests covering production error masking, `AppError` status validation, graceful shutdown failure/timeout/multi-signal paths, listener failure cleanup, and concurrent `connectDatabase()` deduplication and retry.
+- Documented deferred M3/M4 data integrity rules and post-M4/M6 index review plans in `docs/BACKEND_DESIGN.md`.
+
+### Independent Verification
+
+All CodeZero Activity 3 findings were verified directly against the actual M2 source files:
+
+- **Production Error Disclosure Confirmed & Fixed:** Verified in `server/src/utils/AppError.js` and `server/src/middleware/errorHandler.js` that the original `AppError` set `isOperational = true` even for status `500`, which bypassed the `!err.isOperational` production guard and allowed `err.details` exposure. Confirmed the hardened implementation suppresses all `5xx` messages, `details`, and stack traces in `production` while preserving `development` diagnostics.
+- **Shutdown & Startup Cleanup Confirmed & Fixed:** Verified in `server/src/server.js` that the original `shutdownServer` awaited `server.close()` before `disconnectDb()` without `try/finally` and lacked a bounded timeout, and `startServer` did not disconnect MongoDB if `app.listen()` emitted an error. Confirmed all paths are now hardened and verified in `server/tests/database.test.js`.
+- **Concurrency Test Gap Confirmed & Fixed:** Verified `server/src/config/database.js` already deduplicated in-flight connections and added explicit concurrent-call and retry-after-failure tests in `server/tests/database.test.js`.
+- **Deferred M3/M4 Findings Confirmed:** Verified user-existence checks, `resolvedAt`/`closedAt` automation, authorisation rules, `JWT_SECRET` validation, and post-API index tuning belong to M3–M6 and documented them in `docs/BACKEND_DESIGN.md`.
+- **Read-only Compliance Confirmed:** Verified CodeZero made zero file changes and zero writes to MongoDB Atlas.
+
+### Final Outcome
+
+CodeZero successfully completed a read-only database integration review of M2 without modifying files or database state, surfacing genuine production error-disclosure, graceful shutdown, and concurrency test gaps that were independently verified and resolved prior to M2 release.
 
 ---
 
